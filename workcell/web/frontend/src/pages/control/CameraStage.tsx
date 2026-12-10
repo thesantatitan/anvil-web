@@ -209,13 +209,18 @@ function staged(saved: WorkcellWire | null | undefined, open: CameraStatus[]): C
         role: camera.role,
         link: camera.link,
         device: camera.device,
+        serial: null,
         width_px: camera.mode.width_px,
         height_px: camera.mode.height_px,
         fps: camera.mode.fps,
         lens: camera.lens,
         achieved_fps: null,
+        frames: 0,
         frames_dropped: 0,
+        opening: false,
         error: null,
+        usb_link: 'unknown',
+        dead_usb_controller: null,
       }
   )
 }

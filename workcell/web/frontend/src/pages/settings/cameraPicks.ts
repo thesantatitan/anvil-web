@@ -10,6 +10,10 @@ export interface CameraPick {
   key: string
   device: string
   deviceName: string | null
+  /** The camera's own serial, the same at any port; `null` where its device gives none or it is not plugged in. */
+  serial: string | null
+  /** The USB link its device came up at; unknown for one not plugged in, or in the sim. */
+  usbLink: Schemas['UsbLink']
   name: string
   role: Schemas['CameraRole']
   /** The robot link it rides on, which the sim renders as it; `null` on none. */
@@ -50,6 +54,8 @@ export function initialPicks(
       key: keyOf(device?.device ?? camera.device, camera.link),
       device: device?.device ?? camera.device,
       deviceName: device?.name ?? null,
+      serial: device?.serial ?? null,
+      usbLink: device?.usb_link ?? 'unknown',
       name: camera.name,
       role: camera.role,
       link: camera.link,
@@ -72,6 +78,8 @@ export function initialPicks(
         key: device.device,
         device: device.device,
         deviceName: device.name,
+        serial: device.serial ?? null,
+        usbLink: device.usb_link,
         name,
         role: 'scene',
         link: null,
@@ -92,6 +100,8 @@ export function initialPicks(
         key: keyOf('', link),
         device: '',
         deviceName: null,
+        serial: null,
+        usbLink: 'unknown',
         name,
         role: roleOf(link),
         link,

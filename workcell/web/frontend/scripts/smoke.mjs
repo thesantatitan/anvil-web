@@ -2,8 +2,8 @@
 // The page in a browser against the backend in the sim: a sim server and `anvil-web serve --sim-server` on free ports, the sim
 // chosen through the API, with a scratch home holding OPENARM_V2_BIMANUAL, its four sim cameras added on the Cameras page with the robot down, then
 // every route loaded twice, the robot down and then up with its cameras open, the command center once more while an
-// episode records, the one before it queued for auto-compress, then the newest episode's Inspect from the Teleop list
-// and from Data, compressed, with the check before replaying it on the robot, and a burn-in from Settings, failing on
+// episode records, the one before it queued for auto-compress, and stopping it with a note, then the newest episode's
+// Inspect from the Teleop list and from Data, its note rewritten, compressed, with the check before replaying it on the robot, and a burn-in from Settings, failing on
 // any console error or uncaught exception.
 //
 //   pnpm build && pnpm smoke                       # the check
@@ -91,11 +91,12 @@ const started = []
 
 function start(name, command, env) {
   console.log(`starting ${name}: ${command.join(' ')}`)
-  // Its own process group, so stopping it stops uv's child with it and nothing else.
+  // Its own process group, so stopping it stops uv's child with it and nothing else; Windows, which has none, stops the
+  // tree with taskkill instead, and would give a detached child a console window of its own.
   const child = spawn(command[0], command.slice(1), {
     cwd: WEB,
     env,
-    detached: true,
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const log = []
@@ -112,6 +113,12 @@ async function stopAll() {
     if (child.exitCode !== null) continue
     child.stopping = true
     const exited = new Promise((done) => child.once('exit', done))
+    if (process.platform === 'win32') {
+      // A console program on Windows cannot be asked to stop, only ended.
+      spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+      await exited
+      continue
+    }
     process.kill(-child.pid, 'SIGTERM')
     const timedOut = await Promise.race([exited.then(() => false), sleep(30_000).then(() => true)])
     if (timedOut) {
@@ -270,7 +277,11 @@ async function main() {
   const env = {
     ...process.env,
     HOME: home,
-    UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(process.env.HOME, '.cache/uv'),
+    // Where Windows reads the home from; its uv cache is under LOCALAPPDATA, which the scratch home leaves alone.
+    USERPROFILE: home,
+    ...(process.platform === 'win32'
+      ? {}
+      : { UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(process.env.HOME, '.cache/uv') }),
   }
   const base = `http://127.0.0.1:${backendPort}`
   if (args.screenshots) mkdirSync(args.screenshots, { recursive: true })
@@ -355,6 +366,13 @@ async function main() {
         await estop.filter({ hasText: 'E-stop' }).waitFor({ timeout: ROUTE_TIMEOUT_MS })
         if (!(await page.getByRole('dialog').isVisible())) throw new Error('releasing the e-stop closed the dialog')
       })
+      // The motors' details from the robot view's list, and from one of its motors that motor's own.
+      failures += await visit(browser, base, '/info', 'motors', async (page) => {
+        await page.getByRole('button', { name: /^Motors\s*Live/ }).click({ timeout: ROUTE_TIMEOUT_MS })
+        const details = page.getByRole('dialog', { name: 'Motors' })
+        await details.getByRole('button', { name: /^Left arm J1:/ }).click({ timeout: ROUTE_TIMEOUT_MS })
+        await page.getByRole('dialog', { name: 'Left arm · J1' }).waitFor({ timeout: ROUTE_TIMEOUT_MS })
+      })
       for (const route of ['/', '/settings']) failures += await narrow(browser, base, route)
       for (const route of ['/', '/cameras', '/info'])
         failures += await visit(browser, base, route, 'fullscreen', fullscreen)
@@ -380,7 +398,19 @@ async function main() {
         })
       }
       await api(base, 'PATCH', '/preferences', { auto_compress: false })
-      await api(base, 'DELETE', '/recording', { discard: false })
+      // Stopped from the page as a success, with a note saying why, which its file then holds.
+      failures += await visit(browser, base, '/', 'stopped', async (page) => {
+        await page.getByLabel('Note', { exact: true }).fill('picked on the second try', { timeout: ROUTE_TIMEOUT_MS })
+        await page.getByRole('button', { name: 'Success', exact: true }).click()
+        await page.getByRole('button', { name: 'Start recording' }).waitFor({ timeout: ROUTE_TIMEOUT_MS })
+        const [newest] = (await api(base, 'GET', '/episodes')).sort((a, b) =>
+          b.recorded_at.localeCompare(a.recorded_at)
+        )
+        if (newest.outcome !== 'success' || newest.note !== 'picked on the second try')
+          throw new Error(
+            `the episode stopped from the page reads ${newest.outcome}, note ${JSON.stringify(newest.note)}`
+          )
+      })
       failures += await visit(browser, base, '/', 'inspect', async (page) => {
         const row = page
           .getByTestId('episodes')
@@ -438,6 +468,16 @@ async function main() {
           .getByRole('img', { name: /joint angles/ })
           .first()
           .waitFor({ timeout: ROUTE_TIMEOUT_MS })
+        // Its note rewritten, in its file.
+        await page.getByRole('button', { name: /^(Add|Edit) note$/ }).click()
+        await page.getByLabel('Note', { exact: true }).fill('the gripper slipped')
+        await page.getByLabel('Note', { exact: true }).press('Enter')
+        await page
+          .getByTestId('episode-outcome')
+          .getByText('the gripper slipped')
+          .waitFor({ timeout: ROUTE_TIMEOUT_MS })
+        const notes = (await api(base, 'GET', '/episodes')).map((episode) => episode.note)
+        if (!notes.includes('the gripper slipped')) throw new Error(`no episode's file holds the note, only ${notes}`)
         // Annotated: one pinned where the scrubber stands, at the start, and one on the whole episode, then the pinned
         // one removed.
         const annotations = page.getByRole('region', { name: 'Annotations' })

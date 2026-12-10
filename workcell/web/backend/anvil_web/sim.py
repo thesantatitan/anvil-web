@@ -43,17 +43,26 @@ class Sim:
                 self._set_up(robot=robot)
             return self._world
 
+    def stands(self, robot: anvil.workcell.RobotConfig) -> bool:
+        """Whether `follow` would leave the world as it is: none is set up, or it stands `robot` in the scene chosen
+        now."""
+        with self._lock:
+            return self._stands(robot=robot)
+
     def follow(self, robot: anvil.workcell.RobotConfig) -> bool:
         """Sets up a world standing `robot` in the scene chosen now, in place of one that stands another robot, its
         lift at another height among them, or another scene, so whatever watches the sim sees it at once; whether it
         did. Sets none up where none stands."""
         with self._lock:
-            if self._world is None or (
-                self._world_scene == self._scene_for(robot=robot) and self._world.robot.to_json() == robot.to_json()
-            ):
+            if self._stands(robot=robot):
                 return False
             self._set_up(robot=robot)
             return True
+
+    def _stands(self, robot: anvil.workcell.RobotConfig) -> bool:
+        return self._world is None or (
+            self._world_scene == self._scene_for(robot=robot) and self._world.robot.to_json() == robot.to_json()
+        )
 
     def _set_up(self, robot: anvil.workcell.RobotConfig) -> None:
         """Sets up a world standing `robot` in the scene chosen now, in place of the one there was, holding the lock."""

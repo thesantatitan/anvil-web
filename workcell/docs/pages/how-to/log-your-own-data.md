@@ -15,8 +15,9 @@ any MCAP reader reads it back. This runs in the sim as it is; on a bench, read y
    the episode being recorded. A channel lasts one episode: declare it again after the next
    [`start`][anvil.recorder.Recorder.start].
 3. **Log each reading as it comes.** [`log`][anvil.recorder.Recorder.log] takes one message, encoded as its channel
-   says, and `t_ns`, when the reading was taken, from `time.monotonic_ns()` on the machine recording. The episode
-   places it there on its timeline, beside the ticks and the frames of that moment, however late it is logged.
+   says, and `t_ns`, when the reading was taken, from [`monotonic_ns`][anvil.control.monotonic_ns] on the machine
+   recording. The episode places it there on its timeline, beside the ticks and the frames of that moment, however late
+   it is logged.
 
 ## Preferred encodings
 

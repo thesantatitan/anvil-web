@@ -5,6 +5,7 @@ import math
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anvil.apps
@@ -18,7 +19,7 @@ from mcap.reader import make_reader
 from mcap_protobuf.decoder import DecoderFactory
 
 from anvil_web import app, config, policy, recorder
-from anvil_web.drivers import quest
+from anvil_web.drivers import leader_follower, quest
 
 DRIVER = "/api/v1/driver"
 POLICY = "/api/v1/policy"
@@ -606,3 +607,14 @@ def test_a_kept_quest_config_whose_haptics_no_longer_read_keeps_the_rest(client:
     read = quest.configured(family="openarm")
     assert read.position_scale == 2.0
     assert read.haptics == anvil.apps.QuestConfig.shipped(family="openarm").haptics
+
+
+def test_leader_follower_status_says_which_follower_holds_for_which_of_its_leaders_actuators() -> None:
+    trace = SimpleNamespace(q_leader=[0.0] * 8, leaders_unmeasured_actuators=[4], leaders_undriven_actuators=[5])
+    snapshot = SimpleNamespace(active="leader_follower", trace=trace, q=[0.0] * 8)
+    driver = object.__new__(leader_follower.LeaderFollower)
+    driver._runtime = SimpleNamespace(latest=lambda: snapshot)  # noqa: SLF001  a runtime that holds a leader out
+    driver._controller = SimpleNamespace(name="leader_follower")  # noqa: SLF001
+    driver._followers = [("left", [0, 1], [4, 5]), ("right", [2, 3], [6, 7])]  # noqa: SLF001
+    holding = [follower["holding"] for follower in driver.status()["followers"]]
+    assert holding == [{"unmeasured": [4], "undriven": [5]}, {"unmeasured": [], "undriven": []}]

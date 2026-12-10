@@ -8,6 +8,7 @@ import { planPoses, type ZeroPlan } from './plan'
 const joint = (actuator: number, name: string, travel: [number, number]): UrdfJoint => ({
   name: `left_${name}`,
   actuator,
+  external: null,
   scale: 1,
   offset: 0,
   arm: 'left',

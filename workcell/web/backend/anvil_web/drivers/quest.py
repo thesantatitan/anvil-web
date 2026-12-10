@@ -24,6 +24,7 @@ from anvil_web import config
 from anvil_web.headset import Headset
 from anvil_web.models import LAX, RequestBody, RobotStatus
 from anvil_web.recorder import Recording
+from anvil_web.stream import Hub
 
 NAME = "quest"
 TITLE = "Meta Quest headset"
@@ -92,8 +93,10 @@ class Quest:
         requests: queue.SimpleQueue,
         headset: Headset,
         recording: Recording,
+        hub: Hub,
     ) -> None:
         self._runtime = runtime
+        self._hub = hub
         self._requests = requests
         self._recording = recording
         recording.declare(channel=anvil.recorder.Channel(topic=INPUT_TOPIC, message_encoding="json"))
@@ -232,6 +235,15 @@ class Quest:
             self._requests.put(f"say:{message}")
         self._modes = modes
 
+    def _say_press(self, fired: anvil.apps.QuestFired, action: str) -> None:
+        """Publishes one press as a `button` event, `action` as the binding table spells it."""
+        fields = {"action": action, "held": "true" if fired.held else "false"}
+        message = f"the operator {'held' if fired.held else 'pressed'} the headset's {action} button"
+        if fired.refused:
+            fields["refused"] = fired.refused
+            message += f", which was refused: {fired.refused}"
+        self._hub.event(kind="button", message=message, fields=fields)
+
     def _run(self) -> None:
         """Polls at the command rate. The deadline advances by the period, not from now, so a late pass is caught up
         rather than compounded."""
@@ -277,19 +289,15 @@ class Quest:
                 self._app.play(
                     cue=anvil.apps.QuestCue.RECORDING_START if recording else anvil.apps.QuestCue.RECORDING_STOP
                 )
-        # The app has already done what the other buttons ask, and says here when it could not.
+        # Every press is said for whoever listens; the app has already done what the other buttons ask.
         for fired in app_output.fired:
-            if fired.refused:
-                logger.info(
-                    "the operator pressed the headset's %s button, which was refused: %s", fired.action, fired.refused
-                )
-            elif fired.action.name in REQUESTED:
-                # With what it carries as the binding table writes it, a profile's number or an outcome:
-                # switch_profile:3, record_stop:success.
-                bound = isinstance(fired.action, anvil.apps.QuestBoundAction)
-                self._requests.put(f"{fired.action.name}:{fired.action.argument}" if bound else fired.action.name)
-            else:
-                logger.info("the operator pressed the headset's %s button", fired.action)
+            # With what it carries as the binding table writes it, a profile's number or an outcome:
+            # switch_profile:3, record_stop:success.
+            bound = isinstance(fired.action, anvil.apps.QuestBoundAction)
+            action = f"{fired.action.name}:{fired.action.argument}" if bound else fired.action.name
+            self._say_press(fired=fired, action=action)
+            if not fired.refused and fired.action.name in REQUESTED:
+                self._requests.put(action)
         self._say_changes(fired=app_output.fired)
         if self._headset.take_reset():
             self._app.reset()
@@ -358,6 +366,7 @@ def attach(  # noqa: PLR0913, PLR0917  every driver is attached with the same pa
     requests: queue.SimpleQueue,
     headset: Headset,
     recording: Recording,
+    hub: Hub,
 ) -> Quest:
     return Quest(
         runtime=runtime,
@@ -366,6 +375,7 @@ def attach(  # noqa: PLR0913, PLR0917  every driver is attached with the same pa
         requests=requests,
         headset=headset,
         recording=recording,
+        hub=hub,
     )
 
 

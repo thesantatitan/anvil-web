@@ -5,7 +5,9 @@ import type { StateData } from '@/api/stream'
 import { modeOf, type WorkcellWire } from '@/api/workcell'
 import { episodeNow, type Glance } from '@/pages/control/glance'
 
-import { categoriesOf, type CategoryId, type HealthInput } from './categories'
+import { NO_HISTORY } from './cameraHistory'
+import { NO_TRAFFIC } from './canTraffic'
+import { CARD_LOST_DETAIL, categoriesOf, type CategoryId, type HealthInput } from './categories'
 import { tilesOf } from './tiles'
 
 const episode = (index: number) => ({
@@ -38,13 +40,18 @@ const camera = (
   role: 'scene',
   link: null,
   device: null,
+  serial: null,
   width_px: 320,
   height_px: 240,
   fps: 30,
   lens: 'standard',
   achieved_fps,
+  frames: 9000,
   frames_dropped,
+  opening: false,
   error,
+  usb_link: 'unknown',
+  dead_usb_controller: null,
 })
 
 function glance(changes: Partial<Glance>): Glance {
@@ -65,8 +72,17 @@ function glance(changes: Partial<Glance>): Glance {
     saved: null,
     motors: [],
     health: new Map(),
-    hardware: { report: undefined, error: null, scanning: false, scan: async () => undefined, live: false },
+    hardware: {
+      report: undefined,
+      readAt: undefined,
+      error: null,
+      scanning: false,
+      scan: async () => undefined,
+      live: false,
+    },
     canCard: undefined,
+    canTraffic: NO_TRAFFIC,
+    cameraHistory: NO_HISTORY,
     sim: undefined,
     headset: null,
     mode: changes.saved ? modeOf(changes.saved) : null,
@@ -123,7 +139,7 @@ describe('the health categories', () => {
     expect(episodeNow(glance({ recording }))).toEqual({ episode: 2, last: 1 })
   })
 
-  it('warn of a slow camera, one that stopped or one dropping frames now, and call none open closed', () => {
+  it('warn of a slow camera, one that stopped or one dropping frames now, and call none open closed and one opening neither', () => {
     const cameraConfig = { name: 'chest_cam', device: '/dev/video0', mode: { width_px: 320, height_px: 240, fps: 30 } }
     const saved = workcell([cameraConfig])
     expect(judged({ robot: up, saved, cameras: [camera(29)] })('cameras')?.tone).toBe('good')
@@ -152,14 +168,26 @@ describe('the health categories', () => {
       'cameras'
     )
     expect(bothOut?.problems.map((problem) => problem.text)).toEqual(['Both cameras: no video'])
+    // One the backend is opening again, as the sim's world it watches is replaced, is not out.
+    const opening = judged({ robot: up, saved, cameras: [{ ...camera(null), opening: true }] })('cameras')
+    expect([opening?.tone, opening?.value, opening?.problems]).toEqual(['neutral', 'Opening…', []])
+    // One streaming at USB 2 that links at USB 3 is said once, in the bell; one out says it in its own error.
+    const usb2 = { ...camera(15), usb_link: 'usb2_fallback' as const }
+    const atUsb2 = judged({ robot: up, saved, cameras: [usb2] })('cameras')
+    expect(atUsb2?.problems.map(({ text, surface }) => [text, surface])).toContainEqual([
+      'chest_cam came up at USB 2, not USB 3',
+      'notice',
+    ])
+    const usb2Out = judged({ robot: up, saved, cameras: [{ ...usb2, error: 'refused 30 fps' }] })('cameras')
+    expect(usb2Out?.problems.map((problem) => problem.key)).toEqual(['cameras:out'])
   })
 
-  it('turn CAN red on a PCIe CAN card off the bus, robot up or down, its details in the backend’s own words', () => {
+  it('turn CAN red on a PCIe CAN card off the bus, robot up or down, said in the page’s words', () => {
     const lost =
       'The CAN card at 0000:03:00.0 has dropped off the PCIe bus: its config space reads all ones. Nothing restores CAN but a reboot of the robot’s computer.'
     const down = judged({ canCard: { address: '0000:03:00.0', lost } })('can')
-    expect([down?.tone, down?.value]).toEqual(['bad', 'Card lost'])
-    expect(down?.problems.map((problem) => problem.detail)).toEqual([lost])
+    expect([down?.tone, down?.value]).toEqual(['bad', 'Lost'])
+    expect(down?.problems.map((problem) => problem.detail)).toEqual([CARD_LOST_DETAIL])
     const answering = judged({ robot: up, canCard: { address: '0000:03:00.0', lost: null } })('can')
     expect([answering?.tone, answering?.problems]).toEqual(['good', []])
   })
@@ -184,14 +212,6 @@ describe('the health categories', () => {
     // Its silence is the motors' fault, which a banner says: not being watched follows from it, and is not said again.
     const faults = [{ actuator: 1, arm: 'left', joint: 'joint_2', status: 'CommunicationLoss' }]
     expect(judged({ robot: { ...blind, faults } })('control')?.problems).toEqual([])
-  })
-
-  it('warn on Control while the robot runs with joint limits off', () => {
-    expect(judged({ robot: up })('control')?.tone).toBe('good')
-    const unlimited = { ...up, position_limits: false } as RobotStatus
-    const control = judged({ robot: unlimited })('control')
-    expect(control?.tone).toBe('warn')
-    expect(control?.problems.map((problem) => problem.key)).toEqual(['control:joint-limits-off'])
   })
 
   it('turn motors red on a drive fault or a hot one, saying motors alike in one line', () => {
@@ -258,16 +278,23 @@ describe('the header tiles', () => {
   })
 
   it('show the rates, red on frames lost past the bar over the window, or on a slow loop', () => {
-    expect(tilesWith({ robot: up })('can')).toMatchObject({ value: '499 Hz', tone: 'good' })
+    // The first motor was sent 500 frames over the last second and answered them all, the second 440 of its 500.
+    const motors = [
+      { actuator: 0, arm: 'arm', joint: 'joint_1' },
+      { actuator: 1, arm: 'arm', joint: 'joint_2' },
+    ]
+    const canTraffic = { ...NO_TRAFFIC, rates: [{ sent: [499.6, 499.6], answered: [499.6, 440.2] }] }
+    expect(tilesWith({ robot: up })('can')).toMatchObject({ value: '—', tone: 'good' })
+    expect(tilesWith({ robot: up, motors, canTraffic })('can')).toMatchObject({ value: '500 440', tone: 'good' })
     expect(tilesWith({ robot: up, shares: shares('episode', 99.2) })('can')).toMatchObject({ tone: 'good' })
-    expect(tilesWith({ robot: up, shares: shares('10s', 93.6) })('can')).toMatchObject({ value: '499 Hz', tone: 'bad' })
+    expect(tilesWith({ robot: up, shares: shares('10s', 93.6) })('can')).toMatchObject({ tone: 'bad' })
     expect(judged({ robot: up, shares: shares('10s', 93.6) })('can')?.problems.map((problem) => problem.text)).toEqual([
       "Only 93.6% of the drives' CAN frames got through over the last 10 s",
     ])
     // The bar is the operator's: the same loss is within one set looser.
     expect(judged({ robot: up, shares: shares('10s', 93.6) }, { lostPct: 10 })('can')?.problems).toEqual([])
     const slow = { ...up, achieved_hz: 300 } as RobotStatus
-    expect(tilesWith({ robot: slow })('can')).toMatchObject({ value: '300 Hz', tone: 'bad' })
+    expect(tilesWith({ robot: slow })('can')).toMatchObject({ tone: 'bad' })
   })
 
   it('say what is off with the Quest in a word or two, red where it is slow to mend, and its batteries otherwise', () => {
@@ -298,7 +325,7 @@ describe('the header tiles', () => {
     const unplugged = { name: 'Quest USB connected', stage: 'Connection', outcome: 'failed', message: '' }
     const headset = { status: { ready: false, checks: [unplugged], batteries: null }, error: null }
     expect(tilesWith({ saved: workcell([]), headset } as unknown as Partial<Glance>)('quest')).toMatchObject({
-      value: 'Unplugged',
+      value: 'Off or unplugged',
       tone: 'warn',
     })
     // The float in teleop's place says so, rather than that the Quest is not attached.

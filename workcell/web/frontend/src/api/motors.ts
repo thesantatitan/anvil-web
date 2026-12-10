@@ -38,7 +38,7 @@ export type Health = 'ok' | 'disabled' | 'fault' | 'unreachable' | 'off'
 
 // What the hw interface reports for a drive it has had no reply from, and what a Damiao drive reports itself when
 // its own command timeout runs out: either way the link to it is the problem, not the motor.
-const NO_REPLY = 'CommunicationLoss'
+export const NO_REPLY = 'CommunicationLoss'
 
 /** An actuator's health off the `state` topic's message; `off` without one. */
 export function healthOf(state: StateData | undefined, actuator: number): Health {
@@ -47,6 +47,17 @@ export function healthOf(state: StateData | undefined, actuator: number): Health
   if (status === undefined) return 'off'
   if (state.status_faults[actuator]) return status === NO_REPLY ? 'unreachable' : 'fault'
   return status === 'Enabled' ? 'ok' : 'disabled'
+}
+
+/**
+ * A drive's health off the status it gave a scan of the CAN interfaces, where no loop says which statuses are faults:
+ * any but the two a well drive reports is one, as the loop has it. `off` for a drive that answered with no status.
+ */
+export function healthOfStatus(status: string | null): Health {
+  if (status === null) return 'off'
+  if (status === 'Enabled') return 'ok'
+  if (status === 'Disabled') return 'disabled'
+  return status === NO_REPLY ? 'unreachable' : 'fault'
 }
 
 /** What the drives' statuses are called on the page; one not named here shows as the hw interface names it. */

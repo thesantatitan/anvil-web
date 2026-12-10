@@ -35,15 +35,15 @@ wheels = [
 
 [[package]]
 name = "anvil-robotics"
-version = "2.1.0"
+version = "2.2.0b1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cffi" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/e1/1b3d028bf539b1abf4e08660c59a708e50bd8bbbbecee4a2b3c077a2bf0c/anvil_robotics-2.1.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:584a1e51bdcef7ce3a162ae802f88acc68ed1d9a2b4c9e09822c2923e0850928", size = 32270944, upload-time = "2026-12-02T08:20:02.672Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/bb/fff0e8ee74c3191de624f09afe07564b68bbad0d333564c9890e6dc587b4/anvil_robotics-2.1.0-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:da865481bef2ec333edf911027bba3c26ff7e9a24d49b765ca44fd2e60aac252", size = 33462966, upload-time = "2026-12-02T08:20:05.829Z" },
-    { url = "https://files.pythonhosted.org/packages/ae/4c/d3d5e43121c927578beaac3994da9829ea1f605a544b6f3d9ec147fcb013/anvil_robotics-2.1.0-py3-none-manylinux_2_39_x86_64.whl", hash = "sha256:a56ebd3c3d42e9b95a5c03f3db1a2586ed3e0d49d9c8f0f6e281ff238d0a3927", size = 35861561, upload-time = "2026-12-02T08:20:08.766Z" },
+    { url = "https://files.pythonhosted.org/packages/14/99/4c1c9a2dc8ca5882cb069d05ae7a0416a6bc8b448eedeb4a846dab3e265f/anvil_robotics-2.2.0b1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:f891e4d7387b7950609b3286546a4d0a556bb3439b0ba83c896423d00caaa211", size = 70550509, upload-time = "2026-12-10T06:18:19.78Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/3f/cc14baf868ffa426e5c209ef8380904c8b0be0afb985812155da93b632fc/anvil_robotics-2.2.0b1-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:e3dc6b69b8d70fb5af74b2f286141f84defc0c7bad1f28d18d34f3180fb79c24", size = 70845830, upload-time = "2026-12-10T06:18:24.954Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/97/cdeb4edf046409ef9eece9359ac4514594c75b98aea472d13d78c61cc46a/anvil_robotics-2.2.0b1-py3-none-manylinux_2_39_x86_64.whl", hash = "sha256:17830114fafc055630fabf8986c5ab8a6a34bc4732b24e75f75a3a20e0140984", size = 73279430, upload-time = "2026-12-10T06:18:30.209Z" },
 ]
 
 [package.optional-dependencies]
@@ -56,7 +56,7 @@ sim = [
 
 [[package]]
 name = "anvil-web"
-version = "2.1.0"
+version = "2.2.0b1"
 source = { editable = "." }
 dependencies = [
     { name = "anvil-robotics", extra = ["sim"] },
@@ -66,6 +66,7 @@ dependencies = [
     { name = "mcap-protobuf-support" },
     { name = "mcp" },
     { name = "packaging" },
+    { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -78,13 +79,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anvil-robotics", extras = ["sim"], specifier = ">=2.1.0,<3" },
+    { name = "anvil-robotics", extras = ["sim"], specifier = "==2.2.0b1" },
     { name = "fastapi", specifier = ">=0.142.2,<0.143" },
     { name = "httpx2", specifier = ">=2.13.1,<3" },
     { name = "mcap", specifier = ">=1.5.0,<2" },
     { name = "mcap-protobuf-support", specifier = ">=0.5.4,<0.6" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "packaging", specifier = ">=26.3,<27" },
+    { name = "python-multipart", specifier = ">=0.0.33,<0.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0,<0.55" },
 ]
 

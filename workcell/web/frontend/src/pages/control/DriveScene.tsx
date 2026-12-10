@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import * as THREE from 'three'
 
 import type { KeyboardArm } from '@/api/teleop'
 import type { UrdfJoint } from '@/api/motors'
 import { Loading } from '@/components/Loading'
 import { Scene, type ArmLabel } from '@/pages/robot-info/scene'
+import { SceneBoundary } from '@/pages/robot-info/SceneBoundary'
 
 const DRIVEN = 0xff5b1a
 const IDLE = 0x8f8f8b
@@ -151,13 +152,24 @@ class DriveScene extends Scene {
   }
 }
 
+const BOX = 'relative size-full overflow-hidden'
+
 /** The robot posed live with the keyboard driver's targets and goals over it; a click sends the driven gripper. */
-export default function DriveSceneView({
+export default function DriveSceneView(props: ComponentProps<typeof DriveSceneViewDrawn>) {
+  return (
+    <SceneBoundary className={BOX}>
+      <DriveSceneViewDrawn {...props} />
+    </SceneBoundary>
+  )
+}
+
+function DriveSceneViewDrawn({
   urdf,
   joints,
   labels,
   actuatorArm,
   q,
+  externalQ,
   arms,
   driven,
   headingRef,
@@ -170,6 +182,8 @@ export default function DriveSceneView({
   labels: ArmLabel[]
   actuatorArm: Map<number, string>
   q: number[] | undefined
+  /** Where each joint of an external gripper stands, as the `state` topic's `external_q` has it. */
+  externalQ: (number | null)[] | undefined
   arms: KeyboardArm[]
   driven: string | null
   /** Set to read the way the view faces, for the keys. */
@@ -183,9 +197,9 @@ export default function DriveSceneView({
   const scene = useRef<DriveScene | null>(null)
   const [loading, setLoading] = useState(true)
   // What the scene reads from its callbacks, which outlive the render that made them.
-  const latest = useRef({ q, arms, driven, onClick, onArm })
+  const latest = useRef({ q, externalQ, arms, driven, onClick, onArm })
   useLayoutEffect(() => {
-    latest.current = { q, arms, driven, onClick, onArm }
+    latest.current = { q, externalQ, arms, driven, onClick, onArm }
   })
 
   useEffect(() => {
@@ -199,7 +213,7 @@ export default function DriveSceneView({
     scene.current = built
     headingRef.current = () => built.heading()
     built.load(urdf, joints, labels, () => setLoading(false))
-    if (latest.current.q) built.pose(latest.current.q)
+    if (latest.current.q) built.pose(latest.current.q, latest.current.externalQ)
     built.show(latest.current.arms, latest.current.driven)
     return () => {
       headingRef.current = null
@@ -209,8 +223,8 @@ export default function DriveSceneView({
   }, [urdf, joints, labels, actuatorArm, headingRef])
 
   useEffect(() => {
-    if (q) scene.current?.pose(q)
-  }, [q])
+    if (q) scene.current?.pose(q, externalQ)
+  }, [q, externalQ])
 
   useEffect(() => {
     if (gizmoHost !== null) scene.current?.mountGizmo(gizmoHost)
@@ -221,7 +235,7 @@ export default function DriveSceneView({
   }, [arms, driven])
 
   return (
-    <div ref={container} className="relative size-full overflow-hidden">
+    <div ref={container} className={BOX}>
       {loading && <Loading label="Loading the robot's meshes…" className="pointer-events-none absolute inset-0" />}
     </div>
   )

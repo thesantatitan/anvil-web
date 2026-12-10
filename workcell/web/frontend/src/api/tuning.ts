@@ -42,8 +42,7 @@ function spanText(values: number[]): string {
 
 /**
  * An arm preset in a line: each gain's span over every joint of its followers, or of every arm where it holds none,
- * their fastest speeds, and the arms it holds apart from their kind; a leader, moved by hand, says nothing of how the
- * robot drives.
+ * and the arms it holds apart from their kind; a leader, moved by hand, says nothing of how the robot drives.
  */
 export function armPresetLine(preset: Pick<ArmPreset, 'arms'>): string {
   const followers = preset.arms.filter((arm) => arm.role !== 'leader')
@@ -51,11 +50,6 @@ export function armPresetLine(preset: Pick<ArmPreset, 'arms'>): string {
   const joints = arms.flatMap((arm) => arm.joints)
   if (joints.length === 0) return 'no joints'
   const parts = [`kp ${spanText(joints.map((joint) => joint.kp))}`, `kd ${spanText(joints.map((joint) => joint.kd))}`]
-  const speeds = joints.map((joint) => joint.max_dps)
-  if (speeds.every((speed) => speed !== null && speed !== undefined))
-    parts.push(`≤ ${spanText(speeds as number[])} °/s`)
-  const tcp = arms.map((arm) => arm.tcp_max_mps)
-  if (tcp.every((speed) => speed !== null && speed !== undefined)) parts.push(`tool ≤ ${spanText(tcp as number[])} m/s`)
   const apart = preset.arms.flatMap((arm) => (arm.arm ? [arm.arm] : []))
   if (apart.length > 0) parts.push(`${apart.join(', ')} tuned apart`)
   return parts.join(' · ')
@@ -226,8 +220,8 @@ export function savedControllers(wire: WorkcellWire): string[] {
 
 /**
  * The tuning the saved workcell states for `controller`, arm by arm in the workcell's order, as the next robot up
- * starts with it: each joint's gains and the speeds from the controller's section, the gravity corrections and the
- * gripper the arm's.
+ * starts with it: each joint's gains from the controller's section, with the speed limits it carries, and the gravity
+ * corrections and the gripper the arm's.
  * Guards are `null`, since the library derives them when it builds the controller.
  */
 export function savedTuning(wire: WorkcellWire, controller: string): (ArmTuning | null)[] {
@@ -251,9 +245,9 @@ export function savedTuning(wire: WorkcellWire, controller: string): (ArmTuning 
 }
 
 /**
- * `wire` with `tuning` written into it for `controller`, as `savedTuning` reads it back: each joint's gains, the
- * speeds and the IK rest posture into the controller's section, the gravity corrections and the gripper onto the arm. What the next Activate
- * starts with, set without the robot up.
+ * `wire` with `tuning` written into it for `controller`, as `savedTuning` reads it back: each joint's gains and the IK
+ * rest posture into the controller's section, the gravity corrections and the gripper onto the arm. What the next
+ * Activate starts with, set without the robot up. The speed limits are Settings › Safety's, and stay as the wire has them.
  */
 export function savedWith(wire: WorkcellWire, controller: string, tuning: (ArmTuning | null)[]): WorkcellWire {
   const next = structuredClone(wire)
@@ -268,8 +262,6 @@ export function savedWith(wire: WorkcellWire, controller: string, tuning: (ArmTu
       const described = description.joints[joint]
       if (described !== undefined) described.gravity = { ...gains.gravity }
     })
-    if (armTuning.speed.max_dps !== null) section.max_dps = [...armTuning.speed.max_dps]
-    if (armTuning.speed.tcp_max_mps !== null) section.tcp_max_mps = armTuning.speed.tcp_max_mps
     const rest = armTuning.rest_deg
     if (rest !== undefined && 'ik' in section && section.ik) {
       section.ik.rest_pose_deg = section.ik.rest_pose_deg.map((deg, joint) => rest[joint] ?? deg)
@@ -290,30 +282,13 @@ export function jointNames(wire: WorkcellWire | null | undefined, armIndex: numb
   return Array.from({ length: count }, (_, index) => named[index]?.name ?? `joint ${index + 1}`)
 }
 
-/**
- * Each chain joint's top speed for the arm at `armIndex` of the saved workcell, degrees per second, as its description
- * states it: the most its speed may be set to; `undefined` where it states none.
- */
-export function topSpeeds(
-  wire: WorkcellWire | null | undefined,
-  armIndex: number,
-  count: number
-): (number | undefined)[] {
-  const arm = wire?.robot.arms[armIndex]
-  const joints = arm ? arm.description.joints : []
-  return Array.from({ length: count }, (_, index) => joints[index]?.max_dps ?? undefined)
-}
-
 /** A field of an arm's tuning the page edits, by its path inside one `ArmTuning`. */
 export type TuningField =
-  | { joint: number; key: 'kp' | 'kd' | 'scale' | 'offset_nm' | 'max_dps' | 'rest_deg' }
+  | { joint: number; key: 'kp' | 'kd' | 'scale' | 'offset_nm' | 'rest_deg' }
   | { gripper: 'kp' | 'kd' | keyof GripAssist }
-  | { speed: 'tcp_max_mps' }
 
 export function readField(arm: ArmTuning, field: TuningField): number | undefined {
-  if ('speed' in field) return arm.speed.tcp_max_mps ?? undefined
   if ('joint' in field) {
-    if (field.key === 'max_dps') return arm.speed.max_dps?.[field.joint]
     if (field.key === 'rest_deg') return arm.rest_deg?.[field.joint]
     const gains = arm.joints[field.joint]
     if (gains === undefined) return undefined
@@ -334,14 +309,10 @@ export function withField(
   const next = structuredClone(tuning)
   const arm = next[armIndex]
   if (arm === null || arm === undefined) return next
-  if ('speed' in field) {
-    arm.speed.tcp_max_mps = value
-  } else if ('joint' in field) {
+  if ('joint' in field) {
     const gains = arm.joints[field.joint]
     if (gains === undefined) return next
-    if (field.key === 'max_dps') {
-      if (arm.speed.max_dps !== null) arm.speed.max_dps[field.joint] = value
-    } else if (field.key === 'rest_deg') {
+    if (field.key === 'rest_deg') {
       if (arm.rest_deg !== undefined) arm.rest_deg[field.joint] = value
     } else if (field.key === 'kp' || field.key === 'kd') gains[field.key] = value
     else gains.gravity[field.key] = value
@@ -352,7 +323,7 @@ export function withField(
   return next
 }
 
-/** `tuning` with the gains and speeds `preset` holds for each arm written over that arm's own, as a switch to it does. */
+/** `tuning` with the gains `preset` holds for each arm written over that arm's own, as a switch to it does. */
 export function withArmPreset(tuning: (ArmTuning | null)[], preset: Pick<ArmPreset, 'on_arms'>): (ArmTuning | null)[] {
   const next = structuredClone(tuning)
   next.forEach((arm, armIndex) => {
@@ -361,9 +332,6 @@ export function withArmPreset(tuning: (ArmTuning | null)[], preset: Pick<ArmPres
     arm.joints.forEach((gains, joint) =>
       Object.assign(gains, { kp: held.joints[joint]?.kp, kd: held.joints[joint]?.kd })
     )
-    const speeds = held.joints.map((joint) => joint.max_dps ?? null)
-    if (speeds.every((speed) => speed !== null)) arm.speed.max_dps = speeds as number[]
-    if (held.tcp_max_mps !== null && held.tcp_max_mps !== undefined) arm.speed.tcp_max_mps = held.tcp_max_mps
   })
   return next
 }
@@ -399,7 +367,7 @@ export function holdsGripperPreset(tuning: (ArmTuning | null)[], preset: Pick<Gr
 }
 
 const armHalf = (tuning: (ArmTuning | null)[]) =>
-  tuning.map((arm) => arm && [arm.joints.map((joint) => [joint.kp, joint.kd]), arm.speed])
+  tuning.map((arm) => arm && arm.joints.map((joint) => [joint.kp, joint.kd]))
 const gripperHalf = (tuning: (ArmTuning | null)[]) =>
   tuning.map((arm) => arm?.gripper && [arm.gripper.kp, arm.gripper.kd, arm.gripper.assist])
 
@@ -408,13 +376,12 @@ export function sameGrippers(one: (ArmTuning | null)[], other: (ArmTuning | null
   return JSON.stringify(gripperHalf(one)) === JSON.stringify(gripperHalf(other))
 }
 
-/** `tuning` as a preset takes it: each arm's gains, speeds and gripper settings, and nothing of its calibration. */
+/** `tuning` as a preset takes it: each arm's gains and gripper settings, and nothing of its calibration or speeds. */
 export function tunedArms(tuning: (ArmTuning | null)[]): (Schemas['TunedArm'] | null)[] {
   return tuning.map(
     (arm) =>
       arm && {
         joints: arm.joints.map((joint) => ({ kp: joint.kp, kd: joint.kd })),
-        speed: { max_dps: arm.speed.max_dps, tcp_max_mps: arm.speed.tcp_max_mps },
         gripper: arm.gripper && { kp: arm.gripper.kp, kd: arm.gripper.kd, assist: { ...arm.gripper.assist } },
       }
   )
@@ -455,12 +422,11 @@ export function fieldsOf(tuning: (ArmTuning | null)[]): { armIndex: number; fiel
   tuning.forEach((arm, armIndex) => {
     if (arm === null) return
     arm.joints.forEach((_, joint) => {
-      for (const key of ['kp', 'kd', 'scale', 'offset_nm', 'max_dps'] as const) {
+      for (const key of ['kp', 'kd', 'scale', 'offset_nm'] as const) {
         fields.push({ armIndex, field: { joint, key } })
       }
       if (arm.rest_deg !== undefined) fields.push({ armIndex, field: { joint, key: 'rest_deg' } })
     })
-    fields.push({ armIndex, field: { speed: 'tcp_max_mps' } })
     if (arm.gripper === null) return
     for (const key of ['kp', 'kd', 'max_torque_nm', 'stiffness_nm_per_m', 'opening_scale', 'shut_torque_nm'] as const) {
       fields.push({ armIndex, field: { gripper: key } })

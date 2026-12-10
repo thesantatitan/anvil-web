@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 
 import { motorsOf, type Health, type UrdfJoint } from '@/api/motors'
 import { presetRobot, type WorkcellWire } from '@/api/workcell'
@@ -6,9 +6,20 @@ import { ErrorNote } from '@/components/ErrorNote'
 import { Loading } from '@/components/Loading'
 import { useArmLabels } from '@/pages/robot-info/data'
 import { Scene } from '@/pages/robot-info/scene'
+import { SceneBoundary } from '@/pages/robot-info/SceneBoundary'
+
+const BOX = 'relative h-72 overflow-hidden rounded-md border border-line'
 
 /** The preset `name`'s robot standing at zero, the motors `silent` names by arm and joint drawn red. */
-export default function SilentScene({
+export default function SilentScene(props: ComponentProps<typeof SilentSceneDrawn>) {
+  return (
+    <SceneBoundary className={BOX}>
+      <SilentSceneDrawn {...props} />
+    </SceneBoundary>
+  )
+}
+
+function SilentSceneDrawn({
   name,
   wire,
   silent,
@@ -51,7 +62,7 @@ export default function SilentScene({
   }, [robot, labels, silentKey])
 
   return (
-    <div ref={container} className="relative h-72 overflow-hidden rounded-md border border-line">
+    <div ref={container} className={BOX}>
       <ErrorNote error={error} className="m-4" />
       {loading && error === null && (
         <Loading

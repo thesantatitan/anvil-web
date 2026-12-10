@@ -9,7 +9,7 @@ import {
   type PlacedMount,
   type Placement as PlacementData,
 } from '@/api/placement'
-import { gripperLabel, type WorkcellWire } from '@/api/workcell'
+import type { WorkcellWire } from '@/api/workcell'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Loading } from '@/components/Loading'
 import { Button } from '@/components/ui/Button'
@@ -45,12 +45,12 @@ const radians = (deg: number) => (deg * Math.PI) / 180
 
 /**
  * Configure workcell: where each unit of the robot stands on the bench and which way it faces, dragged in a 3D view of
- * the robot or typed in, which printed fingers each gripper carries, and the homing run. Each change is saved as it is made, and the robot comes
+ * the robot or typed in, and the homing run. Each change is saved as it is made, and the robot comes
  * up as saved; it is changed only with the robot stopped, since the controllers and the collision stop stand the arms
  * where the robot came up with them. Export hands the robot as it stands over as a URDF with its meshes.
  */
 export function ConfigureWorkcell() {
-  const { placement, error, move, swapFingers } = usePlacement()
+  const { placement, error, move } = usePlacement()
   const { glance } = useHealth()
   const [picked, setPicked] = useState<string | null | undefined>(undefined)
   const [mode, setMode] = useState<PlaceMode>('translate')
@@ -65,43 +65,6 @@ export function ConfigureWorkcell() {
   // A workcell of one unit has nothing to choose between: its handles are up until the operator taps it away.
   const selected =
     picked === undefined && placement.mounts.length === 1 ? placement.mounts[0]!.prefix : (picked ?? null)
-
-  // A leader's handle has no fingers to choose.
-  const leaders = new Set(glance.saved?.robot.arms.filter((arm) => arm.role === 'leader').map((arm) => arm.name))
-  const grippers = placement.fingers.filter((held) => !leaders.has(held.arm))
-  const fingers = grippers.length > 0 && (
-    <div className="flex flex-col gap-2 border-t border-line pt-3">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-semibold">Fingers</span>
-        <span className="text-[13px] text-muted">
-          The printed fingers each gripper carries: they set the tool point and what the collision checks see.
-        </span>
-      </div>
-      {grippers.map((held) => (
-        <div key={held.arm} className="flex flex-wrap items-center gap-3">
-          <span className="w-36 text-sm font-semibold">{armLabel(glance.saved, held.arm)}</span>
-          <span className="w-36 text-[13px] text-muted">{gripperLabel(held.gripper)}</span>
-          {held.fingers === null ? (
-            <span className="text-sm text-muted">Fingers are part of the gripper</span>
-          ) : (
-            <select
-              aria-label={`${armLabel(glance.saved, held.arm)} fingers`}
-              className={SELECT}
-              value={held.fingers}
-              disabled={up}
-              onChange={(event) => swapFingers(held.arm, event.target.value)}
-            >
-              {held.sets.map((name) => (
-                <option key={name} value={name}>
-                  {fingerLabel(name)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      ))}
-    </div>
-  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -119,9 +82,7 @@ export function ConfigureWorkcell() {
             </a>
           </Button>
         </div>
-        {up && (
-          <p className="text-sm font-medium text-warn">Deactivate the robot to move its units or swap their fingers.</p>
-        )}
+        {up && <p className="text-sm font-medium text-warn">Deactivate the robot to move its units.</p>}
         {placement.mounts.length === 0 ? (
           <p className="text-sm text-muted">
             This workcell was saved before units could be placed. Choose the robot again in Robot & control to place
@@ -138,7 +99,6 @@ export function ConfigureWorkcell() {
             onMove={move}
           />
         )}
-        {fingers}
         <ErrorNote error={error} />
       </Card>
       <Homing />
@@ -373,10 +333,4 @@ function mountLabel(prefix: string, saved: WorkcellWire | null | undefined): str
   const arm = prefix.replace(/_$/, '') || 'follower'
   if (saved?.robot.arms.some((candidate) => candidate.name === arm)) return armLabel(saved, arm)
   return `${arm.charAt(0).toUpperCase()}${arm.slice(1)} torso`
-}
-
-/** A finger set as the page writes it, e.g. `Hollow triangular` of `hollow_triangular`. */
-function fingerLabel(name: string): string {
-  const words = name.replaceAll('_', ' ')
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 }

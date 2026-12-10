@@ -1,13 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 
 import type { UrdfJoint } from '@/api/motors'
 import type { LockAxis, LockFrame } from '@/api/teleop'
 import { Loading } from '@/components/Loading'
+import { SceneBoundary } from '@/pages/robot-info/SceneBoundary'
 
 import { AxisLockScene } from './axisLockScene'
 
+const BOX = 'relative h-72 overflow-hidden rounded-md'
+
 /** The robot in 3D at `q`, one arm's tool frame marked with the axes a lock keeps, each toggled by a click. */
-export default function AxisLockView({
+export default function AxisLockView(props: ComponentProps<typeof AxisLockViewDrawn>) {
+  return (
+    <SceneBoundary className={BOX}>
+      <AxisLockViewDrawn {...props} />
+    </SceneBoundary>
+  )
+}
+
+function AxisLockViewDrawn({
   urdf,
   joints,
   q,
@@ -60,7 +71,7 @@ export default function AxisLockView({
   }, [scene, tcpLink, frame, kept])
 
   return (
-    <div ref={container} className="relative h-72 overflow-hidden rounded-md">
+    <div ref={container} className={BOX}>
       {loading && <Loading label="Loading the 3D view…" className="pointer-events-none absolute inset-0" />}
     </div>
   )

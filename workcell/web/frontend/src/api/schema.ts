@@ -57,6 +57,53 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/robot/external/commanded': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /**
+     * Put Robot External Commanded
+     * @description Commands the joints of an external gripper, one the customer's own code drives, to positions, as
+     *     `anvil.control.Runtime.command_external` does: the customer's code reads the command off the `state` topic and
+     *     drives the gripper there, and in the sim the sim does. It stands until the joint is commanded again. Only while the
+     *     robot is up; a name that is not one of the robot's external joints, `GET /workcell/urdf/joints`' with `external`
+     *     set, is refused and nothing is commanded.
+     */
+    put: operations['put_robot_external_commanded_api_v1_robot_external_commanded_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/robot/external/reported': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /**
+     * Put Robot External Reported
+     * @description Tells the stack where the joints of an external gripper stand, as `anvil.control.Runtime.report_external` does:
+     *     the viewer draws the gripper there and a recording keeps it beside each tick, until the joint is reported again,
+     *     where the sim does not measure it itself. Only while the robot is up; refused as `PUT /robot/external/commanded`
+     *     is.
+     */
+    put: operations['put_robot_external_reported_api_v1_robot_external_reported_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/robot/sim': {
     parameters: {
       query?: never
@@ -392,8 +439,8 @@ export interface paths {
      * Patch Settings
      * @description A JSON merge-patch over the controller's settings, taken at once, its gains ramping there over the `gain_slew_s`
      *     preference. The controller stays on its tuning profile, which the patch is a change to that nothing keeps: the next
-     *     robot up starts on the profile as saved. Refused for an arm's `guards.limits.position` or `guards.gain_slew_ns`
-     *     other than the `position_limits` and `gain_slew_s` preferences set: they alone change them.
+     *     robot up starts on the profile as saved. Refused for an arm's `guards.limits.position` other than true, since every
+     *     joint is held to its travel, and for a `guards.gain_slew_ns` other than the `gain_slew_s` preference sets.
      */
     patch: operations['patch_settings_api_v1_controllers__controller__settings_patch']
     trace?: never
@@ -590,7 +637,7 @@ export interface paths {
     put?: never
     /**
      * Post Arm Preset
-     * @description Saves a preset of the arm gains and speeds `body` gives, else of those the controller runs now, answering it.
+     * @description Saves a preset of the arm gains `body` gives, else of those the controller runs now, answering it.
      *     With none given it is refused while the robot is down.
      */
     post: operations['post_arm_preset_api_v1_tuning_arm_presets_post']
@@ -619,7 +666,7 @@ export interface paths {
     head?: never
     /**
      * Patch Arm Preset
-     * @description Renames the arm preset, and gives it new gains and speeds, as `body` says, answering it as changed.
+     * @description Renames the arm preset, and gives it new gains, as `body` says, answering it as changed.
      */
     patch: operations['patch_arm_preset_api_v1_tuning_arm_presets__preset_id__patch']
     trace?: never
@@ -802,8 +849,172 @@ export interface paths {
      */
     get: operations['get_workcell_camera_links_api_v1_workcell_camera_links_get']
     put?: never
+    /**
+     * Post Workcell Camera Links
+     * @description The camera links of the robot `wire` states, as `GET /workcell/camera-links` gives the saved one's: what a camera
+     *     kept across a change of robot can still ride on.
+     */
+    post: operations['post_workcell_camera_links_api_v1_workcell_camera_links_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/presets/{name}/camera-links': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Workcell Preset Camera Links
+     * @description The preset's robot's camera links, as `GET /workcell/camera-links` gives the saved one's.
+     */
+    get: operations['get_workcell_preset_camera_links_api_v1_workcell_presets__name__camera_links_get']
+    put?: never
     post?: never
     delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/drawn': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Post Workcell Drawn
+     * @description The robot `wire` states as a page draws one, as `GET /workcell/urdf`, its joints and its tool frame links give
+     *     the saved one's: for showing a robot, or an end effector on it, before it is saved. Each mesh of an uploaded end
+     *     effector is named by its absolute path, which `GET /workcell/urdf/files` serves.
+     */
+    post: operations['post_workcell_drawn_api_v1_workcell_drawn_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/end-effectors/template': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Workcell End Effector Template
+     * @description The Anvil gripper's own folder, zipped, to start an end effector built on it from: its URDF and meshes, and its
+     *     settings, each explained, as `POST /workcell/end-effectors` takes it back.
+     */
+    get: operations['get_workcell_end_effector_template_api_v1_workcell_end_effectors_template_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/end-effectors': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Workcell End Effectors
+     * @description Every end effector of the customer's own uploaded, by the name `POST /workcell/end-effectors` gave it, each as
+     *     it reads or why its folder no longer does, and whether the saved workcell carries it.
+     */
+    get: operations['get_workcell_end_effectors_api_v1_workcell_end_effectors_get']
+    put?: never
+    /**
+     * Post Workcell End Effectors
+     * @description Keeps the end effector of the customer's own that `files` hold, a folder with any URDF of it and its meshes,
+     *     each file named by its path in the folder, or one zip of the folder, in `~/.anvil/end-effectors/` under the zip's
+     *     or the folder's name, `-2`, `-3` and on after one taken, and gives it as it reads. The URDF need not be written
+     *     for an Anvil arm: what reading it assumed is in the reply. One stating nothing of who drives it is `on_our_motor`,
+     *     our gripper motor, or driven by the customer's code; where its URDF does not say enough for our motor, `wants` says
+     *     what `PUT /workcell/end-effectors/{name}/settings` has to settle. The saved workcell is unchanged until `PUT
+     *     /workcell` puts it on an arm. A 422 says what is wrong with the upload.
+     */
+    post: operations['post_workcell_end_effectors_api_v1_workcell_end_effectors_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/end-effectors/{name}/settings': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /**
+     * Put Workcell End Effector Settings
+     * @description Saves what the URDF of the end effector uploaded as `name` cannot say, where it bolts on, who drives it, how
+     *     wide it opens, and gives it as it then reads; a field left out is left to what reading the URDF assumes. A 422 for
+     *     settings the URDF cannot be read with, which change nothing. The saved workcell carries its own copy, unchanged
+     *     until `PUT /workcell` puts this one on an arm again.
+     */
+    put: operations['put_workcell_end_effector_settings_api_v1_workcell_end_effectors__name__settings_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/end-effectors/{name}/download': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Workcell End Effector Download
+     * @description The folder of the end effector uploaded as `name`, zipped under that name, as `POST /workcell/end-effectors`
+     *     takes it back: a copy to keep, or to change and upload again.
+     */
+    get: operations['get_workcell_end_effector_download_api_v1_workcell_end_effectors__name__download_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/workcell/end-effectors/{name}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /**
+     * Delete Workcell End Effector
+     * @description Removes the end effector uploaded as `name`; a 409 for the one the saved workcell carries, whose meshes are in
+     *     it.
+     */
+    delete: operations['delete_workcell_end_effector_api_v1_workcell_end_effectors__name__delete']
     options?: never
     head?: never
     patch?: never
@@ -912,27 +1123,6 @@ export interface paths {
     patch?: never
     trace?: never
   }
-  '/api/v1/workcell/presets/{name}/camera-links': {
-    parameters: {
-      query?: never
-      header?: never
-      path?: never
-      cookie?: never
-    }
-    /**
-     * Get Workcell Preset Camera Links
-     * @description The preset's robot's camera links, as `GET /workcell/camera-links` gives the saved one's: what a camera kept
-     *     across a change of robot can still ride on.
-     */
-    get: operations['get_workcell_preset_camera_links_api_v1_workcell_presets__name__camera_links_get']
-    put?: never
-    post?: never
-    delete?: never
-    options?: never
-    head?: never
-    patch?: never
-    trace?: never
-  }
   '/api/v1/workcell/urdf': {
     parameters: {
       query?: never
@@ -976,6 +1166,34 @@ export interface paths {
      * @description Moves the units and swaps the fingers `change` names in the saved workcell, while the robot is down.
      */
     patch: operations['patch_workcell_placement_api_v1_workcell_placement_patch']
+    trace?: never
+  }
+  '/api/v1/workcell/limits': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Workcell Limits
+     * @description The limits of each arm of the saved workcell's robot: each chain joint's travel, which its description fixes,
+     *     and how fast its target and the arm's tool frame move, with what the arm ships with beside each.
+     */
+    get: operations['get_workcell_limits_api_v1_workcell_limits_get']
+    /**
+     * Put Workcell Limits
+     * @description Sets how fast each arm's chain joints and tool frame move, every controller's alike: saved with the workcell,
+     *     and held from the next Activate. Refused, with nothing saved, while the robot is up, whose controllers hold the arms
+     *     to the limits it came up with, and for a speed past a joint's top speed. A joint's travel is its description's, and
+     *     is not set here.
+     */
+    put: operations['put_workcell_limits_api_v1_workcell_limits_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/v1/workcell/homing': {
@@ -1144,7 +1362,9 @@ export interface paths {
      * Get Workcell Urdf File
      * @description A mesh `GET /workcell/urdf` draws, by the filename it gives, its path in the descriptions tree, e.g.
      *     `arms/openarm/v2/meshes/body_link0_aluminium.obj`: the bytes the SDK carries, so the box needs no description
-     *     tree. Revalidated by its ETag, since a mesh changes only with an update.
+     *     tree. Revalidated by its ETag, since a mesh changes only with an update. An end effector read from a folder names
+     *     its meshes by their absolute paths: those the saved workcell names and those in an uploaded end effector's folder
+     *     are served, each read from disk and hashed for its ETag every time, since its folder may be uploaded again.
      */
     get: operations['get_workcell_urdf_file_api_v1_workcell_urdf_files__filename__get']
     put?: never
@@ -1610,6 +1830,58 @@ export interface paths {
     patch: operations['patch_protection_api_v1_protection_patch']
     trace?: never
   }
+  '/api/v1/activation-guard': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Activation Guard
+     * @description Whether each Activate is watched for a joint moving on its own as the drives take the arms up, how far one may
+     *     and for how long, and what the SDK ships. What it caught is the robot's `error`, which a trip fails it with.
+     */
+    get: operations['get_activation_guard_api_v1_activation_guard_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    /**
+     * Patch Activation Guard
+     * @description A JSON merge-patch over `on`, `max_deg` and `window_s`, kept for the next Activate; a field set to `null` goes
+     *     back to the shipped one. A guard the SDK would refuse is refused here, before it is kept.
+     */
+    patch: operations['patch_activation_guard_api_v1_activation_guard_patch']
+    trace?: never
+  }
+  '/api/v1/compression': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Compression
+     * @description The settings every compression runs at, a Compress's and auto-compress's alike, and the SDK's defaults.
+     */
+    get: operations['get_compression_api_v1_compression_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    /**
+     * Patch Compression
+     * @description A JSON merge-patch over the settings `GET /compression` gives, kept for every compression started next; a field
+     *     set to `null` goes back to the SDK's default. `{"crf": 18, "keyframe_interval_s": 0.5}` keeps more detail and seeks
+     *     faster, in a larger file. One under way finishes at the settings it started with.
+     */
+    patch: operations['patch_compression_api_v1_compression_patch']
+    trace?: never
+  }
   '/api/v1/engagement': {
     parameters: {
       query?: never
@@ -1772,6 +2044,53 @@ export interface paths {
     get: operations['get_camera_device_frame_api_v1_cameras_devices_frame_get']
     put?: never
     post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/cameras/devices/relink': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Post Camera Relink
+     * @description Restarts the camera at `device` until it is at USB 3, if it is a RealSense D405 that came up at USB 2, which it
+     *     stays at until restarted or plugged in again, closing it here while it restarts; any other camera is left as it is.
+     *     `anvil.camera.relink` in a script. Every camera found at USB 2 so is restarted once before it opens anyway.
+     */
+    post: operations['post_camera_relink_api_v1_cameras_devices_relink_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/cameras/usb-controller/recover': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Post Camera Usb Controller Recover
+     * @description Brings back, without a restart, the USB controller behind the camera at `device` that stopped responding, as one
+     *     can when a camera on it disconnects while streaming, then opens the cameras again: every camera as it is after.
+     *     `anvil.camera.recover_usb_controller` in a script, `sudo anvil-usb-controller-rebind <pci address>` in a terminal.
+     *     On a computer `anvil-web setup` set up it takes no password, and is done before the cameras open anyway; on any
+     *     other it is refused as `password_required` until given the password of the user the web app runs as, for sudo. A
+     *     controller that answers is left as it is.
+     */
+    post: operations['post_camera_usb_controller_recover_api_v1_cameras_usb_controller_recover_post']
     delete?: never
     options?: never
     head?: never
@@ -2569,6 +2888,28 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/hardware/can': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Hardware Can
+     * @description Every CAN interface the box has, as the kernel has it, with the robot up or down: whether each is up, its
+     *     controller's state and its counters, and the arm the robot drives on it while up. Reads only: nothing is probed or
+     *     configured, and a host without CAN interfaces has none.
+     */
+    get: operations['get_hardware_can_api_v1_hardware_can_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/hardware/enabled': {
     parameters: {
       query?: never
@@ -2830,8 +3171,9 @@ export interface paths {
      * Post System Software Update
      * @description Installs the newest release, the newest beta where `betas` asks, and restarts the backend into it, which drops
      *     this page's connection for a few seconds. Refused while the robot is up, a recording runs or an arm is zeroing,
-     *     since the restart would drop them, and none of them starts while it installs; where the web app is a service,
-     *     refused without the password of the user it runs as.
+     *     since the restart would drop them, and none of them starts while it installs. Where the web app is a service the
+     *     update runs as root: without a password where `anvil-web setup` wrote the rule for it, and refused as
+     *     `password_required` without the password of the user it runs as anywhere else.
      */
     post: operations['post_system_software_update_api_v1_system_software_update_post']
     delete?: never
@@ -2927,6 +3269,29 @@ export interface paths {
      *     app runs as. Takes as long as the package manager does.
      */
     post: operations['post_system_setup_api_v1_system_setup__what__post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/system/can-card/recover': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Post System Can Card Recover
+     * @description Brings back the PCIe CAN card that cutting the arms' power knocks off the bus, through sudo, given the password
+     *     of the user the web app runs as: the card removed, the machine suspended to RAM for about ten seconds, which cuts
+     *     its power, then found again and its channels named. Only while the robot is down; everything on the machine, the
+     *     page's connection among it, stops while it sleeps.
+     */
+    post: operations['post_system_can_card_recover_api_v1_system_can_card_recover_post']
     delete?: never
     options?: never
     head?: never
@@ -3045,6 +3410,45 @@ export type webhooks = Record<string, never>
 export interface components {
   schemas: {
     /**
+     * ActivationGuardSetting
+     * @description Whether Activate watches for a joint moving on its own as the drives take the arms up, letting every arm go limp
+     *     should one move further than the SDK's `anvil.control.ActivationGuard` allows, and the fields of that guard an
+     *     operator set, each `None` being the SDK's own.
+     */
+    ActivationGuardSetting: {
+      /**
+       * On
+       * @default true
+       */
+      on: boolean
+      /** Max Deg */
+      max_deg?: number | null
+      /** Window S */
+      window_s?: number | null
+    }
+    /**
+     * ActivationGuardValues
+     * @description An `anvil.control.ActivationGuard`: how far a joint may move on its own as Activate takes the arms up, beyond
+     *     how far it was asked to, degrees, and for how long after the activation that is watched, seconds.
+     */
+    ActivationGuardValues: {
+      /** Max Deg */
+      max_deg: number
+      /** Window S */
+      window_s: number
+    }
+    /**
+     * ActivationGuardView
+     * @description `GET /activation-guard`: whether each Activate is watched for a joint moving on its own, the guard it is
+     *     watched with, and the one the SDK ships, which a field patched to `null` goes back to.
+     */
+    ActivationGuardView: {
+      /** On */
+      on: boolean
+      guard: components['schemas']['ActivationGuardValues']
+      shipped: components['schemas']['ActivationGuardValues']
+    }
+    /**
      * ActuatorJoint
      * @description An actuator, by its index in actuator order and the arm and joint it drives.
      */
@@ -3141,8 +3545,7 @@ export interface components {
     /**
      * ArmKindGains
      * @description One controller's tuning of every arm of one kind, a variant (`family/vN`) in a role, or of the one arm of that
-     *     kind named `arm`, which it holds over the kind's: its joints' gains and speeds, chain order, and the fastest it
-     *     moves the tool frame, meters per second, `None` leaving the controller's as it runs.
+     *     kind named `arm`, which it holds over the kind's: its joints' gains, chain order.
      */
     ArmKindGains: {
       /** Variant */
@@ -3155,6 +3558,25 @@ export interface components {
       joints: components['schemas']['Gains'][]
       /** Tcp Max Mps */
       tcp_max_mps?: number | null
+    }
+    /**
+     * ArmMotionLimits
+     * @description One arm's limits: each chain joint's, in chain order, and the fastest its tool frame moves, meters per second,
+     *     as the workcell holds it and as the arm ships, none for an arm Anvil ships no description of. A leader, moved by
+     *     hand, has no tool frame a controller moves, and its `tcp_max_mps` limits nothing.
+     */
+    ArmMotionLimits: {
+      /** Arm */
+      arm: string
+      /** Variant */
+      variant: string
+      role: components['schemas']['Role']
+      /** Joints */
+      joints: components['schemas']['JointMotionLimits'][]
+      /** Tcp Max Mps */
+      tcp_max_mps: number
+      /** Default Tcp Max Mps */
+      default_tcp_max_mps: number | null
     }
     /**
      * ArmPoseTarget
@@ -3187,9 +3609,9 @@ export interface components {
     }
     /**
      * ArmPreset
-     * @description A named setting of one controller's arm gains and speeds, for each kind of arm the robot had when it was saved
-     *     and for each arm tuned apart from the first of its kind, shared by every profile that names it. Gravity corrections
-     *     are calibration, not tuning, so a preset carries none.
+     * @description A named setting of one controller's arm gains, for each kind of arm the robot had when it was saved and for each
+     *     arm tuned apart from the first of its kind, shared by every profile that names it. Gravity corrections are
+     *     calibration, not tuning, so a preset carries none.
      */
     ArmPreset: {
       /** Id */
@@ -3203,7 +3625,7 @@ export interface components {
     }
     /**
      * ArmPresetCreate
-     * @description `POST /tuning/arm-presets`: a preset of `controller`'s arm gains and speeds, those in `tuning`, an entry per arm
+     * @description `POST /tuning/arm-presets`: a preset of `controller`'s arm gains, those in `tuning`, an entry per arm
      *     of the workcell's robot in its order, `null` for an arm the controller does not drive; left out, those the
      *     controller runs now, which needs the robot up.
      */
@@ -3216,7 +3638,7 @@ export interface components {
     }
     /**
      * ArmPresetPatch
-     * @description `PATCH /tuning/arm-presets/{id}`: a new name, and new gains and speeds: those in `tuning`, as `POST` takes them,
+     * @description `PATCH /tuning/arm-presets/{id}`: a new name, and new gains: those in `tuning`, as `POST` takes them,
      *     or with `capture` those its controller runs now. Every profile made with it that its controller is on is applied
      *     again once edited.
      */
@@ -3255,6 +3677,16 @@ export interface components {
       /** Shipped */
       shipped: boolean
     }
+    /**
+     * ArmSpeedLimits
+     * @description How fast one arm moves: each chain joint's target, degrees per second, in chain order, and its tool frame,
+     *     meters per second.
+     */
+    ArmSpeedLimits: {
+      /** Max Dps */
+      max_dps: components['schemas']['Speed'][]
+      tcp_max_mps: components['schemas']['Speed']
+    }
     /** Format: base64 */
     Base64: string
     /**
@@ -3269,6 +3701,11 @@ export interface components {
       sdk_latest: string | null
       /** Update Available */
       update_available: boolean
+    }
+    /** Body_post_workcell_end_effectors_api_v1_workcell_end_effectors_post */
+    Body_post_workcell_end_effectors_api_v1_workcell_end_effectors_post: {
+      /** Files */
+      files: string[]
     }
     /**
      * BurnInActuator
@@ -3432,6 +3869,14 @@ export interface components {
       value: number
     }
     /**
+     * CameraDevice
+     * @description `POST /cameras/devices/relink`: the device, as `GET /cameras/devices` lists it.
+     */
+    CameraDevice: {
+      /** Device */
+      device: string
+    }
+    /**
      * CameraRole
      * @description What a camera looks at.
      *
@@ -3443,8 +3888,14 @@ export interface components {
      * CameraStatus
      * @description One open camera: its name in the workcell, what it looks at, its device (`None` in the sim), the mode it streams,
      *     the lens fitted to it, the frames a second it delivered over the last two seconds (`None` before its first), the
-     *     frames its driver dropped since it opened, and why it stopped delivering, once it has: unplugged, or its device
-     *     failed, which `POST /cameras` opens again.
+     *     frames it delivered and its driver dropped since it opened, whether it is being opened, new, changed or following
+     *     the sim's world into another, and why it stopped delivering, once it has: unplugged, or its device failed, which
+     *     `POST /cameras` opens again. One that failed is said as it failed while it is tried again, not as opening.
+     *     `usb_link` is the USB link its device came up at as it is now, `unknown` in the sim or with nothing there. Its
+     *     serial is the camera's own, `anvil.camera.Camera.serial`, the same at any port and link speed; `None` where it has
+     *     none to give or is not open. `dead_usb_controller` is the PCI address of the USB controller behind its port where
+     *     the last open found nothing there because the kernel gave that controller up, which
+     *     `POST /cameras/usb-controller/recover` brings back; `None` otherwise.
      */
     CameraStatus: {
       /** Name */
@@ -3454,6 +3905,8 @@ export interface components {
       link: string | null
       /** Device */
       device: string | null
+      /** Serial */
+      serial: string | null
       /** Width Px */
       width_px: number
       /** Height Px */
@@ -3463,16 +3916,24 @@ export interface components {
       lens: components['schemas']['Lens']
       /** Achieved Fps */
       achieved_fps: number | null
+      /** Frames */
+      frames: number
       /** Frames Dropped */
       frames_dropped: number
+      /** Opening */
+      opening: boolean
       /** Error */
       error: string | null
+      usb_link: components['schemas']['UsbLink']
+      /** Dead Usb Controller */
+      dead_usb_controller: string | null
     }
     /**
      * CanCard
      * @description The PCIe CAN card the box has, the SUNIX SDC a devbox carries, by its PCI address, and why it is lost where it
      *     is. A card knocked off the PCIe bus stays enumerated, but its config space reads all ones, or its links' error
-     *     counters pin at 511 while they still report themselves active, and nothing short of a reboot brings it back.
+     *     counters pin at 511 while they still report themselves active. A PCIe reset does not bring it back; cutting its
+     *     power does, with `POST /system/can-card/recover` or a reboot.
      */
     CanCard: {
       /** Address */
@@ -3481,12 +3942,23 @@ export interface components {
       lost: string | null
     }
     /**
+     * CanCardRecovery
+     * @description `POST /system/can-card/recover`: the password of the user the web app runs as, which sudo asks for; never stored,
+     *     and never logged.
+     */
+    CanCardRecovery: {
+      /** Password */
+      password?: string | null
+    }
+    /**
      * CanLink
      * @description One CAN link as the kernel counts it since it came up, and its controller's state (`ERROR-ACTIVE`, `BUS-OFF`)
-     *     and error counters; `None` where the host does not say, as in a sim. `arm` is the arm the robot drives on it,
-     *     while it is up; then `present` says whether its adapter is still plugged in, and `replugged` whether it was
+     *     and error counters; `None` where the host does not say, as in a sim. `up` is whether it is brought up, `bus` what
+     *     its adapter is plugged into (`usb`, `pci`) and `bitrate` its bits per second. `arm` is the arm the robot drives on
+     *     it, while it is up; then `present` says whether its adapter is still plugged in, and `replugged` whether it was
      *     unplugged and plugged back in since, which leaves the robot's drives on it unreached until it comes up again; each
-     *     `None` where nothing is known of it, as in a sim.
+     *     `None` where nothing is known of it, as in a sim. `entered_warning`, `entered_passive` and `entered_bus_off` count
+     *     the times its controller went into each error state since it came up.
      */
     CanLink: {
       /** Interface */
@@ -3497,6 +3969,12 @@ export interface components {
       present?: boolean | null
       /** Replugged */
       replugged?: boolean | null
+      /** Up */
+      up: boolean | null
+      /** Bus */
+      bus: string | null
+      /** Bitrate */
+      bitrate: number | null
       /** State */
       state: string | null
       /** Rx Packets */
@@ -3515,6 +3993,12 @@ export interface components {
       rx_error_counter: number | null
       /** Tx Error Counter */
       tx_error_counter: number | null
+      /** Entered Warning */
+      entered_warning: number | null
+      /** Entered Passive */
+      entered_passive: number | null
+      /** Entered Bus Off */
+      entered_bus_off: number | null
     }
     /**
      * Candidate
@@ -3641,6 +4125,15 @@ export interface components {
       message: string
     }
     /**
+     * CompressionView
+     * @description `GET /compression`: the settings every compression runs at, and the SDK's defaults, which a field patched to
+     *     `null` goes back to.
+     */
+    CompressionView: {
+      settings: components['schemas']['CompressSettings']
+      defaults: components['schemas']['CompressSettings']
+    }
+    /**
      * ControlKind
      * @description How a camera control is set.
      * @enum {string}
@@ -3732,7 +4225,8 @@ export interface components {
     /**
      * DetectedArm
      * @description One arm of a detected workcell, the link it is on and what put it there: its drives' identity `records`, being
-     *     the `only` link, the link's name (`link_name`), or a `guess` that someone should confirm.
+     *     the `only` link, the link's name (`link_name`), or a `guess` that someone should confirm; and `could_be_on`, every
+     *     link it could be on, those someone chooses between.
      */
     DetectedArm: {
       /** Arm */
@@ -3744,11 +4238,14 @@ export interface components {
        * @enum {string}
        */
       placed_by: 'records' | 'only' | 'link_name' | 'guess'
+      /** Could Be On */
+      could_be_on: string[]
     }
     /**
      * DetectedPreset
      * @description A shipped workcell the links could be, by preset name, with its arms placed. `records_ignored` where the
-     *     drives' records made no workcell and the motors alone did.
+     *     drives' records made no workcell and the motors alone did; `undriven`, the links with motors none of its arms is
+     *     on, empty where it is what is plugged in.
      */
     DetectedPreset: {
       /** Name */
@@ -3757,6 +4254,8 @@ export interface components {
       records_ignored: boolean
       /** Arms */
       arms: components['schemas']['DetectedArm'][]
+      /** Undriven */
+      undriven: string[]
     }
     /**
      * Discarded
@@ -3779,6 +4278,19 @@ export interface components {
       total_bytes: number
       /** Low */
       low: boolean
+    }
+    /**
+     * DrawnRobot
+     * @description A robot as a page draws it before it is saved: its composed `urdf`, each moving joint of it as `GET
+     *     /workcell/urdf/joints` gives the saved one's, and each arm's tool frame link, in actuator order.
+     */
+    DrawnRobot: {
+      /** Urdf */
+      urdf: string
+      /** Joints */
+      joints: components['schemas']['UrdfJoint'][]
+      /** Tcp Links */
+      tcp_links: string[]
     }
     /**
      * DriverAttach
@@ -4057,9 +4569,12 @@ export interface components {
       | 'exporting'
       | 'failed'
       | 'gloves_not_ready'
+      | 'in_use'
+      | 'links_held'
       | 'motor_protection'
       | 'no_burn_in'
       | 'no_cameras'
+      | 'no_can_card'
       | 'no_docs'
       | 'no_episode'
       | 'no_keyboard_driver'
@@ -4070,6 +4585,7 @@ export interface components {
       | 'no_sudo'
       | 'no_uv'
       | 'not_a_tool'
+      | 'not_dead'
       | 'not_exporting'
       | 'not_idle'
       | 'not_installed'
@@ -4116,8 +4632,11 @@ export interface components {
     /**
      * Event
      * @description What happened: `kind` one of phase, fault, driver, settings, recording, lerobot, refused, collision as the
-     *     collision stop takes hold of the arms and lets them go, and headset for what a headset button did, to an episode or
-     *     to how the headset drives; `t_ns` on the backend host's CLOCK_MONOTONIC and `at` on its wall clock.
+     *     collision stop takes hold of the arms and lets them go, camera for a camera restarted because it came up at USB 2
+     *     or a USB controller brought back,
+     *     headset for what a headset button did, to an episode or to how the headset drives, and button for each headset
+     *     button press, its `fields` the `action` it was bound to as the binding table spells it, `held` (`true` or `false`)
+     *     and, when the app refused it, `refused`; `t_ns` on the backend host's CLOCK_MONOTONIC and `at` on its wall clock.
      */
     Event: {
       /** Kind */
@@ -4131,6 +4650,10 @@ export interface components {
        * Format: date-time
        */
       at: string
+      /** Fields */
+      fields?: {
+        [key: string]: string
+      }
     }
     /**
      * ExportChannel
@@ -4187,6 +4710,18 @@ export interface components {
       features?: components['schemas']['ExportFeature'][] | null
     }
     ExportFeature: components['schemas']['VectorFeature'] | components['schemas']['VideoFeature']
+    /**
+     * ExternalPositions
+     * @description `PUT /robot/external/commanded` and `PUT /robot/external/reported`: a position for each of some joints of an
+     *     external gripper, by its name in the composed URDF, radians or meters for a prismatic one, as
+     *     `{"right_claw_joint": 0.4}`.
+     */
+    ExternalPositions: {
+      /** Q */
+      q: {
+        [key: string]: number
+      }
+    }
     /**
      * FaultReplay
      * @description `GET /robot/fault-replay`: the loop's last seconds before the robot's latest fault, oldest first, sampled at the
@@ -4297,8 +4832,7 @@ export interface components {
     }
     /**
      * Gains
-     * @description One joint's position and velocity gains, and the fastest its target moves, degrees per second; `None` leaves the
-     *     controller's as it runs.
+     * @description One joint's position and velocity gains.
      */
     Gains: {
       /** Kp */
@@ -4730,9 +5264,30 @@ export interface components {
       status: string
     }
     /**
+     * JointMotionLimits
+     * @description One chain joint's limits: its travel, in the joint's own frame, which its arm's description fixes, and the
+     *     fastest its target moves, degrees per second. `max_dps` is what the workcell holds, every controller's alike;
+     *     `default_max_dps` what the arm ships with, none for an arm Anvil ships no description of; and `top_dps` the most it
+     *     may be set to, the joint's own top speed, none for a joint that states none.
+     */
+    JointMotionLimits: {
+      /** Name */
+      name: string
+      /** Min Deg */
+      min_deg: number
+      /** Max Deg */
+      max_deg: number
+      /** Max Dps */
+      max_dps: number
+      /** Default Max Dps */
+      default_max_dps: number | null
+      /** Top Dps */
+      top_dps: number | null
+    }
+    /**
      * JointTarget
      * @description `joint`'s command: a position per actuator of the robot, in actuator order, as `GET /robot`'s `q_rad`, an
-     *     optional velocity per actuator, each held to its joint's top speed, and one grip per arm in the workcell's arm
+     *     optional velocity per actuator, each held to its arm's speed limits, and one grip per arm in the workcell's arm
      *     order. Every arm the robot has is commanded, a leader arm's included. A gripper's actuator in `q_rad` and
      *     `qd_radps` is not read: its arm's grip says where it goes. With `relative_to_t_ns`, the `t_ns` of a `state` message
      *     from `WS /stream`, `q_rad` is a delta from the positions measured in that state; grips and velocities stay as they
@@ -4945,6 +5500,14 @@ export interface components {
       height_px: number
       /** Fps */
       fps: number
+    }
+    /**
+     * MotionLimits
+     * @description `GET /workcell/limits`: the limits of each arm of the saved workcell's robot, in its order.
+     */
+    MotionLimits: {
+      /** Arms */
+      arms: components['schemas']['ArmMotionLimits'][]
     }
     /**
      * MotorAddress
@@ -5171,10 +5734,16 @@ export interface components {
     /**
      * PageCrash
      * @description `POST /telemetry/errors`: an error the page caught in its own code, as `mechanism` caught it, on the page at
-     *     `path` in the browser `user_agent` names; `component_stack` the components it was drawing, where React says.
+     *     `path` in the browser `user_agent` names; `causes` what it was made from, its cause first, as React wraps an error
+     *     it recovered from; `component_stack` the components it was drawing, where React says.
      */
     PageCrash: {
       exception: components['schemas']['PageException']
+      /**
+       * Causes
+       * @default []
+       */
+      causes: components['schemas']['PageException'][]
       /**
        * Mechanism
        * @enum {string}
@@ -5220,7 +5789,8 @@ export interface components {
     }
     /**
      * PageFrame
-     * @description One frame of a stack the page's JavaScript was thrown through: the script's URL, the function, its line.
+     * @description One frame of a stack the page's JavaScript was thrown through: the script's URL, the function, its line and
+     *     column, and the debug ID the build stamped the script with, which Sentry finds its source map by.
      */
     PageFrame: {
       /** File */
@@ -5229,6 +5799,10 @@ export interface components {
       function: string
       /** Line */
       line: number
+      /** Column */
+      column?: number | null
+      /** Debug Id */
+      debug_id?: string | null
     }
     /**
      * Phase
@@ -5344,26 +5918,8 @@ export interface components {
     PoseFrame: 'world' | 'gripper'
     /**
      * Preferences
-     * @description What the operator last chose: the teleop driver the command center offers first, with its options, and who drives
-     *     once the robot is up, teleop, the policy or both, and whether a policy deployed runs with DAgger, where episodes are
-     *     recorded, LeRobot datasets exported and projects made, the pinned session, which a recording that names none goes
-     *     into, the setup guide's progress, the Quest's configuration and the keyboard's, their bindings among them, the
-     *     leaders' force feedback, the temperatures short of a drive's cutoff and the shares of a motor's torque at which the
-     *     robot is warned of, held, parked or disabled, whether the robot comes up only when every check passes and every
-     *     camera opens, or with as much of it as answers, whether every controller holds the arms to their joint limits, what
-     *     happens as the arms close on themselves and on each keep-out box, and how near the arms are let come to themselves
-     *     before they are held, how long a retuned gain takes to get where it was sent, the tuning profiles, the annotations
-     *     an operator pins, whether every finished episode is compressed while the robot is idle, whether the robot is served
-     *     live to Foxglove while it is up, and the port it is served on, whether Activate brings the robot up in the sim
-     *     rather than on the drives, which only `PUT /robot/sim` changes, and the scene the sim stands it in, the port the web
-     *     app serves on, which only `PUT /system/port` changes, which experimental features the page shows, each on its own:
-     *     collision avoidance, and driving RealHands from UDCap gloves, with each glove's calibration by its name, and whether
-     *     the 3D view draws where each gripper can reach, what it tints each link by, whether it draws the pose the arms are
-     *     told to go to, a flash on each joint a guard or a limit clamps, each gripper's trail and which cameras' views with
-     *     their live images, which coordinate frames the 3D views draw, and whether Inspect draws an episode's arms in 3D;
-     *     whether the cameras' images are shown only on the box's own screen, which only that screen changes; what the
-     *     header's health counts the frames lost over and the share lost past which it warns; the share of an episode's data
-     *     lost past which the episode is marked lossy; and the features the last export to LeRobot was given.
+     * @description `GET /preferences` and `PATCH /preferences`: the saved preferences, and `position_limits`, which is no
+     *     preference: every controller holds every joint to its travel, so it is always true and a patch cannot set it.
      */
     Preferences: {
       /** Driver */
@@ -5447,10 +6003,11 @@ export interface components {
        */
       strict_start: boolean
       /**
-       * Position Limits
-       * @default true
+       * @default {
+       *       "on": true
+       *     }
        */
-      position_limits: boolean
+      activation_guard: components['schemas']['ActivationGuardSetting']
       /**
        * @default {
        *       "action": "hold",
@@ -5504,6 +6061,10 @@ export interface components {
        * @default false
        */
       auto_compress: boolean
+      /** Compression */
+      compression?: {
+        [key: string]: unknown
+      } | null
       /**
        * Foxglove Live
        * @default false
@@ -5582,6 +6143,16 @@ export interface components {
        * @default false
        */
       cameras_on_box_only: boolean
+      /**
+       * Restart Usb2 Cameras
+       * @default true
+       */
+      restart_usb2_cameras: boolean
+      /**
+       * Recover Usb Controllers
+       * @default true
+       */
+      recover_usb_controllers: boolean
       /** @default episode */
       health_window: components['schemas']['HealthWindow']
       /**
@@ -5594,6 +6165,12 @@ export interface components {
        * @default 5
        */
       episode_lost_pct: number
+      /**
+       * Position Limits
+       * @default true
+       * @constant
+       */
+      position_limits: true
     }
     /**
      * PresetShape
@@ -5870,6 +6447,15 @@ export interface components {
       note?: string | null
     }
     /**
+     * Relink
+     * @description What `relink()` did to bring a camera to USB 3.
+     */
+    Relink: {
+      usb_link: components['schemas']['UsbLink']
+      /** Restarts */
+      restarts: number
+    }
+    /**
      * RemoteSupport
      * @description `GET /system/remote-support`: whether remote support is installed on this box, starts with it, and runs now. It
      *     is how Anvil reaches the box to help.
@@ -5971,8 +6557,8 @@ export interface components {
      *     that did not answer when the robot came up with strict start off, which it would otherwise have refused on, and
      *     `started_with` each warning the readiness check gave of a whole CAN interface as it came up, a motor answering that
      *     the workcell drives nothing with among them.
-     *     `position_limits` is whether the controllers hold the arms to their travel, and `collision_avoidance` whether the
-     *     collision rules act on the arms, each `None` while the robot is down.
+     *     `position_limits` is whether the controllers hold the arms to their travel, which every one of them does, and
+     *     `collision_avoidance` whether the collision rules act on the arms, each `None` while the robot is down.
      *     `keep_out` is how near the arms stand to each of the workcell's keep-out boxes, as the collision stop last
      *     looked. `collisions` is what the collision stop holds the arms for and each warning a rule gives now, and while a
      *     homing run plays each hold it passes by, the hold first, then nearest first; empty while nothing is that near or
@@ -6060,7 +6646,7 @@ export interface components {
        */
       started_with: string[]
       /** Position Limits */
-      position_limits?: boolean | null
+      position_limits?: true | null
       /** Collision Avoidance */
       collision_avoidance?: boolean | null
       /**
@@ -6212,7 +6798,8 @@ export interface components {
      *     PyPI, and the newest anvil-robotics the installed anvil-web runs on, each `None` until PyPI answers; whether this
      *     machine runs a beta, which makes those and the update take betas in; whether an update is running now; what to run
      *     instead of the Update button, for a web app installed some other way than `uv tool`; whether the update takes the
-     *     user's password, which it does where the web app is a service; and the last lines of the last update's output.
+     *     user's password, which it does where the web app is a service on a machine set up before setup let it update without
+     *     one; and the last lines of the last update's output.
      */
     SoftwareStatus: {
       /** Installed */
@@ -6239,8 +6826,9 @@ export interface components {
     /**
      * SoftwareUpdate
      * @description `POST /system/software/update`: the password of the user the web app runs as, which sudo asks for where the web
-     *     app is a service, never stored and never logged; and whether to install the newest beta, where it is newer than the
-     *     newest final release, as `anvil-web update --betas` does.
+     *     app is a service on a machine set up before setup let it update without one, never stored and never logged; and
+     *     whether to install the newest beta, where it is newer than the newest final release, as `anvil-web update --betas`
+     *     does.
      */
     SoftwareUpdate: {
       /** Password */
@@ -6250,6 +6838,15 @@ export interface components {
        * @default false
        */
       betas: boolean
+    }
+    Speed: number
+    /**
+     * SpeedLimitsChange
+     * @description `PUT /workcell/limits`: how fast each arm of the saved workcell's robot moves, an entry per arm in its order.
+     */
+    SpeedLimitsChange: {
+      /** Arms */
+      arms: components['schemas']['ArmSpeedLimits'][]
     }
     /**
      * Stand
@@ -6396,12 +6993,11 @@ export interface components {
     /**
      * TunedArm
      * @description One arm's tuning as a preset takes it, the parts of a controller's `tuning` entry a preset holds: each chain
-     *     joint's gains, the speeds, and the gripper's settings, `null` for an arm whose gripper no controller tunes.
+     *     joint's gains and the gripper's settings, `null` for an arm whose gripper no controller tunes.
      */
     TunedArm: {
       /** Joints */
       joints: components['schemas']['TunedJoint'][]
-      speed: components['schemas']['TunedSpeed']
       gripper: components['schemas']['TunedGripper'] | null
     }
     /**
@@ -6427,17 +7023,6 @@ export interface components {
       kp: number
       /** Kd */
       kd: number
-    }
-    /**
-     * TunedSpeed
-     * @description How fast an arm's targets move, as a preset takes it: each chain joint's, degrees per second, and the tool
-     *     frame's, meters per second; `null` for one the controller states none of.
-     */
-    TunedSpeed: {
-      /** Max Dps */
-      max_dps: number[] | null
-      /** Tcp Max Mps */
-      tcp_max_mps: number | null
     }
     /**
      * TuningProfile
@@ -6587,17 +7172,46 @@ export interface components {
       why: components['schemas']['Unwatched']
     }
     /**
+     * UploadedEndEffector
+     * @description An end effector of the customer's own uploaded from the page, by the name its folder was given from the file
+     *     uploaded. `imported` is what it reads as: the `gripper` a follower's description carries, on our motor or
+     *     `{"external": {...}}` the customer's code drives with its CAN IDs empty; the settings its folder `stated` and those
+     *     `resolved`, its moving `joints`, its `mass_kg`, the joints of its URDF that seat it on the flange and place its tool
+     *     point, and every `assumptions` entry reading it made. `camera_links` are
+     *     the links of its URDF a camera rides on. A folder that no longer reads has `error` saying why instead. `wants`,
+     *     on the upload's own reply alone, says what its URDF could not tell of one meant for our motor, for a form to ask;
+     *     and `in_use` whether the saved workcell's robot carries it, which keeps it from being removed.
+     */
+    UploadedEndEffector: {
+      /** Name */
+      name: string
+      /** Imported */
+      imported: components['schemas']['GripperImportWire'] | null
+      /** Camera Links */
+      camera_links: string[]
+      /** Error */
+      error: string | null
+      /** Wants */
+      wants: string | null
+      /** In Use */
+      in_use: boolean
+    }
+    /**
      * UrdfJoint
      * @description One moving joint of the robot's URDF and the actuator it follows: `scale * q[actuator] + offset`, of the `state`
      *     topic's `q`; `arm` and `joint` name that actuator's motor, as `GET /hardware`'s joints do, `tau_max_nm` its model's
      *     torque full scale, what its `tau` is a share of, and `travel_rad` the actuator's `[lower, upper]` travel, of its
-     *     `q`. All five are `None` for a joint nothing drives.
+     *     `q`. All five are `None` for a joint nothing drives. A joint of an external gripper follows the customer's code
+     *     instead: `external` numbers it in the `state` topic's `external_q`, and it is `scale * external_q[external] +
+     *     offset`, `None` for any other joint.
      */
     UrdfJoint: {
       /** Name */
       name: string
       /** Actuator */
       actuator: number | null
+      /** External */
+      external: number | null
       /** Scale */
       scale: number
       /** Offset */
@@ -6611,6 +7225,27 @@ export interface components {
       /** Travel Rad */
       travel_rad: number[] | null
     }
+    /**
+     * UsbControllerRecovery
+     * @description `POST /cameras/usb-controller/recover`: the device of the camera whose USB controller died, as its status gives
+     *     it, and, on a computer not set up to bring one back without it, the password of the user the web app runs as,
+     *     which sudo asks for; never stored, and never logged.
+     */
+    UsbControllerRecovery: {
+      /** Device */
+      device: string
+      /** Password */
+      password?: string | null
+    }
+    /**
+     * UsbLink
+     * @description The USB link a camera came up at.
+     *
+     *     The speed is settled as the camera is plugged in and kept until it is plugged in again, across reboots too, and a
+     *     camera at USB 2 offers only the modes USB 2 has room for.
+     * @enum {string}
+     */
+    UsbLink: 'usb3' | 'usb2' | 'usb2_fallback' | 'unknown'
     /**
      * VectorFeature
      * @description A feature of a LeRobot dataset holding numbers, as `anvil.recorder.VectorFeature` states one: its name in the
@@ -6644,6 +7279,10 @@ export interface components {
       name: string
       /** Aliases */
       aliases: string[]
+      /** Serial */
+      serial?: string | null
+      /** @default unknown */
+      usb_link: components['schemas']['UsbLink']
     }
     /**
      * VideoFeature
@@ -6878,6 +7517,12 @@ export interface components {
       home: components['schemas']['HomeWire'] | null
       /** @description The chain joints in order; the gripper is not among them. */
       joints: components['schemas']['JointWire'][]
+      /**
+       * @description How fast every controller moves it, whatever its section of `tuning` says; absent holds it
+       *     to the slowest its sections state, as an older release's wire does.
+       * @default null
+       */
+      speed_limits: components['schemas']['ArmSpeedLimitsWire'] | null
       /** @description The gains each controller drives its chain joints at. */
       tuning: components['schemas']['TuningWire']
       /**
@@ -6896,6 +7541,36 @@ export interface components {
           /** @description What it is. */
           external: components['schemas']['ExternalGripperWire']
         }
+    /** @description How fast every controller moves an arm: each chain joint's target, and the tool frame. */
+    ArmSpeedLimitsWire: {
+      /** @description The fastest each chain joint's target moves, degrees per second, chain order. */
+      max_dps: number[]
+      /**
+       * Format: double
+       * @description The fastest the tool frame moves, meters per second.
+       */
+      tcp_max_mps: number
+    }
+    /** @description One thing reading a folder assumed or changed, said so nothing is guessed silently. */
+    Assumption: {
+      /** @description What was done, to which links or joints, with the values taken. */
+      detail: string
+      /** @description Which kind of thing. */
+      kind: components['schemas']['AssumptionKind']
+    }
+    /** @description Which kind of thing reading a folder assumed or changed. */
+    AssumptionKind:
+      | 'root_mounted'
+      | 'tool_frame_added'
+      | 'drawn_by_collision'
+      | 'mesh_found'
+      | 'joint_fixed'
+      | 'limits_assumed'
+      | 'drive_assumed'
+      | 'mass_estimated'
+      | 'mass_scaled'
+      | 'self_collisions_off'
+      | 'jaw_inferred'
     /** @description One camera of a workcell: its name, the device node it opens, and the mode it streams. */
     CameraConfigWire: {
       /**
@@ -6945,6 +7620,25 @@ export interface components {
        */
       tcp_max_mps: number
     }
+    /**
+     * @description A correction to one feedforward term of one joint: the term as computed times `scale`, plus
+     *     `offset_nm`. A model that is off by a factor or by a constant torque is corrected here; one
+     *     that is right needs neither. Every term a joint's feedforward sums is corrected the same way.
+     */
+    Correction: {
+      /**
+       * Format: double
+       * @description What is added after, newton meters.
+       * @default 0
+       */
+      offset_nm: number
+      /**
+       * Format: double
+       * @description What the term is multiplied by: 1 sends it as computed, 0 none of it.
+       * @default 1
+       */
+      scale: number
+    }
     /** @description A correction to one feedforward term: as computed times `scale`, plus `offset_nm`. */
     CorrectionWire: {
       /**
@@ -6976,12 +7670,15 @@ export interface components {
        */
       tcp_max_mps: number
     }
-    /** @description A gripper the customer's own code drives over the arm's bus. */
+    /** @description A gripper the customer's own code drives. */
     ExternalGripperWire: {
       /** @description The standard CAN IDs its code sends and answers on, on the arm's bus. */
       can_ids: number[]
+      /** @description Pairs of its URDF's links no clearance checks against each other. */
+      excluded_pairs?: string[][]
       /**
-       * @description Its mass, in the frame of the `hand` link it bolts to; none where omitted.
+       * @description Mass bolted onto the arm's `hand`, in that link's frame, on top of what its URDF's links
+       *     carry; none where omitted.
        * @default {
        *       "com_m": [
        *         0,
@@ -7000,6 +7697,11 @@ export interface components {
        *     }
        */
       inertial: components['schemas']['InertialWire']
+      /**
+       * @description Its URDF fragment, grafted onto the arm's `hand`, each joint of it that moves on its own a
+       *     joint the customer's code drives; absent for one stated by its CAN IDs alone.
+       */
+      urdf?: string | null
     }
     /** @description A finger set: its name under the gripper's `fingers/`, and its URDF fragment. */
     FingerSetWire: {
@@ -7011,6 +7713,30 @@ export interface components {
        * @default null
        */
       urdf: string | null
+    }
+    /**
+     * @description Where an end effector's own root frame sits on the arm's flange: the URDF's root link is
+     *     moved by this, so a URDF drawn about its own origin lands where the unit bolts on.
+     */
+    FlangeOffset: {
+      /**
+       * @description Its roll, pitch and yaw about the flange's fixed x, y and z, degrees.
+       * @default [
+       *       0,
+       *       0,
+       *       0
+       *     ]
+       */
+      rpy_deg: number[]
+      /**
+       * @description The root frame's origin in the flange's frame, meters; z points out of the flange.
+       * @default [
+       *       0,
+       *       0,
+       *       0
+       *     ]
+       */
+      xyz_m: number[]
     }
     /** @description A drive's two gains for one joint. */
     GainsWire: {
@@ -7024,6 +7750,67 @@ export interface components {
        * @description Position gain.
        */
       kp: number
+    }
+    /**
+     * @description The grip assist: a feedforward torque toward the commanded opening, on top of the
+     *     gripper's own gains. It is the gripper's force law — the drive's `kp` is a few per cent
+     *     of it — so these four numbers are what a gripper feels like.
+     *
+     *     Per tick, with `x` the jaw-opening error in meters, measured minus commanded:
+     *
+     *     ```text
+     *     closing (x > 0):  assist = max_torque_nm · tanh(stiffness_nm_per_m · x / max_torque_nm)
+     *     opening (x < 0):  assist = opening_scale · that, toward open
+     *     ```
+     *
+     *     Near the target the closing torque is `stiffness × x`; far from it, it sits at
+     *     `max_torque_nm`. The bend between the two is the knee,
+     *     `1.5 · max_torque_nm / stiffness_nm_per_m` meters of error, where tanh reaches 0.9. Dividing by
+     *     `max_torque_nm` inside the tanh is what keeps the slope at the target equal to
+     *     `stiffness_nm_per_m` whatever the torque is set to.
+     *
+     *     What each number does to the jaws:
+     *
+     *     - `max_torque_nm`: how hard the gripper squeezes, and how hard it pulls shut in free air —
+     *       so, against the drive's `kd`, how fast the jaws close. Raising it leaves the approach
+     *       as it was and moves the knee out.
+     *     - `stiffness_nm_per_m`: how much more it squeezes for every extra meter of bite past an object,
+     *       until it runs into `max_torque_nm`, and so how sharply the jaws stop on arrival. Higher
+     *       holds a width more tightly and hunts sooner; a gripper that hunts wants less of it. It
+     *       does not set the speed: a close longer than the knee runs at `max_torque_nm`.
+     *     - `opening_scale`: opening is this fraction of closing, force, speed and softness
+     *       together — the whole closing curve scaled, so the knee stays where it is. 1 is the
+     *       same both ways, 0.5 releases at half speed, 0 is opening assist off.
+     *     - `shut_torque_nm`: a floor under the closing torque while the command asks the jaws shut,
+     *       so a gripper closing on nothing holds itself there. Anything thicker than the knee in
+     *       the jaws puts the curve above it on its own.
+     *
+     *     A `max_torque_nm` of 0 is all of it off, leaving the gripper's own gains to move the jaws: where
+     *     `kp` is a few per cent of the assist, as on the Anvil gripper, they creep, at the pace `kp`
+     *     against `kd` sets. Torques are newton meters and the stiffness newton meters per meter of jaw
+     *     opening; the names carry no unit because a customer edits them.
+     */
+    GripAssist: {
+      /**
+       * Format: double
+       * @description Torque at saturation, newton meters: the squeeze, and the pull shut in free air.
+       */
+      max_torque_nm: number
+      /**
+       * Format: double
+       * @description Opening's share of the closing curve: its torque, speed and slope, all at once.
+       */
+      opening_scale: number
+      /**
+       * Format: double
+       * @description The least closing torque while the command asks the jaws shut, newton meters.
+       */
+      shut_torque_nm: number
+      /**
+       * Format: double
+       * @description The curve's slope at zero error, newton meters per meter of jaw opening.
+       */
+      stiffness_nm_per_m: number
     }
     /** @description The grip assist: a torque, a stiffness, opening's share of them, and the floor under a shut ask. */
     GripAssistWire: {
@@ -7049,8 +7836,42 @@ export interface components {
       stiffness_nm_per_m: number
     }
     /**
+     * @description An end effector read from a folder, as `ArmGripper::import` reads it: the gripper an arm's
+     *     description states, and what reading it stated, came to and assumed.
+     */
+    GripperImportWire: {
+      /** @description Everything assumed or changed, in the order it was done. */
+      assumptions: components['schemas']['Assumption'][]
+      /** @description The gripper, each mesh of its URDF named by its absolute path. */
+      gripper: components['schemas']['ArmGripperWire']
+      /** @description Each joint of the URDF that moves, in its order. */
+      joints: components['schemas']['ImportedJoint'][]
+      /**
+       * Format: double
+       * @description What the unit weighs as read, kilograms.
+       */
+      mass_kg: number
+      /**
+       * @description The fixed joint of the gripper's URDF whose origin is where the unit sits on the flange,
+       *     the settings' `mount`.
+       */
+      mount_joint: string
+      /**
+       * @description The settings as read: each field one driving it uses, with what it came to where the
+       *     folder left it out.
+       */
+      resolved: components['schemas']['StatedGripper']
+      /** @description The settings as the folder states them: nothing for a field it leaves out. */
+      stated: components['schemas']['StatedGripper']
+      /**
+       * @description The fixed joint of the gripper's URDF placing the tool frame, the settings' `tcp_xyz_m`;
+       *     `None` for a URDF carrying its own `hand_tcp` link, which no `tcp_xyz_m` moves.
+       */
+      tool_joint: string | null
+    }
+    /**
      * @description The gripper an arm carries: the one motor driving its fingers, the map from a
-     *     commanded jaw opening to its angle, and its own mass.
+     *     commanded jaw opening to its angle, the URDF joint it turns, the mass of its body and its URDF.
      */
     GripperWire: {
       /**
@@ -7065,14 +7886,30 @@ export interface components {
        * @description Motor angle with the jaws shut, degrees.
        */
       closed_deg: number
+      /**
+       * @description Pairs of its links no clearance checks against each other.
+       * @default []
+       */
+      excluded_pairs: string[][]
       /** @description Family, e.g. `anvil-gripper`. */
       family: string
-      /** @description The finger set laid over it, where the unit's fingers are interchangeable. */
+      /**
+       * @description The finger set laid over it, where the unit's fingers are interchangeable. Absent in a wire
+       *     written while a gripper's URDF carried its fingers: the set its family and version ship
+       *     with, for a gripper whose `urdf` is theirs, and none for one with a URDF of its own.
+       * @default null
+       */
       fingers: components['schemas']['FingerSetWire'] | null
       /** @description The grip assist. */
       grip_assist: components['schemas']['GripAssistWire']
-      /** @description The unit's mass, in the frame of the link its fingers hang from. */
-      inertial: components['schemas']['InertialWire']
+      /**
+       * @description Mass bolted onto its URDF's root link, in the frame of the arm's `hand` it joins, on top of
+       *     what the URDF's links carry. Absent in a wire written while a gripper's URDF carried all its
+       *     mass: the mass its family and version ship, for a gripper whose `urdf` is theirs, and none
+       *     for one with a URDF of its own.
+       * @default null
+       */
+      inertial: components['schemas']['InertialWire'] | null
       /** @description The gripper motor. */
       joint: components['schemas']['JointWire']
       /**
@@ -7096,11 +7933,24 @@ export interface components {
        */
       opening_m: number
       /**
-       * @description The unit's URDF: the fragment `RobotConfig::composed_urdf` grafts onto the arm's `hand`.
-       *     `None` for the one its family and version ship, named rather than copied.
+       * @description The unit's URDF: the fragment `RobotConfig::composed_urdf` grafts onto the arm's `hand`,
+       *     carrying its mass. `None` for the one its family and version ship, named rather than copied.
        * @default null
        */
       urdf: string | null
+      /**
+       * @description The joint of its URDF the motor turns; `finger_joint1`, the one every gripper turned, in a
+       *     wire written before a gripper named its own.
+       * @default finger_joint1
+       */
+      urdf_joint: string
+      /**
+       * Format: double
+       * @description How far `urdf_joint` moves per meter of jaw opening, in its own units; 0.5, each of two
+       *     fingers sliding half of it, in a wire written before a gripper stated it.
+       * @default 0.5
+       */
+      urdf_joint_per_m: number
       /**
        * Format: uint8
        * @description Hardware revision, e.g. `1`.
@@ -7145,6 +7995,25 @@ export interface components {
        */
       rest_pose_deg: number[]
     }
+    /** @description A joint of an end effector's URDF that moves, as it was read. */
+    ImportedJoint: {
+      /**
+       * Format: double
+       * @description The bottom of its travel.
+       */
+      lower: number
+      /** @description The joint it follows as a `<mimic>`; `None` for one that moves on its own. */
+      mimics: string | null
+      /** @description Its name in the URDF. */
+      name: string
+      /** @description Whether it slides, in meters, rather than turns, in radians. */
+      prismatic: boolean
+      /**
+       * Format: double
+       * @description The top of its travel.
+       */
+      upper: number
+    }
     /** @description A rigid body's mass properties, in the frame of the link it is bolted to. */
     InertialWire: {
       /** @description Center of mass, meters. */
@@ -7156,6 +8025,51 @@ export interface components {
        * @description Mass, kilograms.
        */
       mass_kg: number
+    }
+    /**
+     * @description One joint: the motor that drives it and how far it may go. How hard a controller drives it
+     *     is that controller's section of the arm's [`TuningDescription`].
+     */
+    Joint: {
+      /**
+       * @description What the gravity feedforward torque is corrected by before it is sent; as computed
+       *     unless stated, which is right for an arm whose URDF inertials are fitted.
+       * @default {
+       *       "offset_nm": 0,
+       *       "scale": 1
+       *     }
+       */
+      gravity: components['schemas']['Correction']
+      /** @description Travel in the joint's own frame; a reflected joint negates it on the right arm. */
+      limits: components['schemas']['Limits']
+      /**
+       * Format: uint8
+       * @description Address the motor replies on.
+       */
+      master_id: number
+      /**
+       * @description Damiao model, e.g. `DM8009`.
+       *
+       *     Parsed as the description loads, so no tool has to cope with a name this build
+       *     does not know — and none can quietly substitute a default whose scaling maxima
+       *     would decode every velocity and torque wrongly.
+       */
+      model: string
+      /** @description Assembly-side motor name, e.g. `J1`. This is what the bench tools print. */
+      motor: string
+      /** @description The joint's name, e.g. `joint_1`; a gripper's motor is `gripper`. */
+      name: string
+      /**
+       * @description Whether this joint's convention negates between the two arms, because they are
+       *     mirror-image builds. A symmetric robot reflects nothing.
+       * @default false
+       */
+      reflected: boolean
+      /**
+       * Format: uint8
+       * @description Address the motor listens on.
+       */
+      slave_id: number
     }
     /** @description One joint: the motor that drives it and how far it may go. */
     JointWire: {
@@ -7208,6 +8122,29 @@ export interface components {
       name: string
       /** @description Its size along each of the root's axes, meters. */
       size_m: number[]
+    }
+    /**
+     * @description What one joint may be commanded to: its travel, degrees, in the joint's own frame, and its top
+     *     speed.
+     */
+    Limits: {
+      /**
+       * Format: float
+       * @description Maximum, degrees.
+       */
+      max_deg: number
+      /**
+       * Format: float
+       * @description The fastest a target may move, degrees per second; `None` states no top speed, which
+       *     leaves the joint's speed unguarded.
+       * @default null
+       */
+      max_dps: number | null
+      /**
+       * Format: float
+       * @description Minimum, degrees.
+       */
+      min_deg: number
     }
     /** @description One mode a camera streams: a frame size and rate, in MJPEG where it offers it, else YUYV. */
     ModeWire: {
@@ -7301,6 +8238,93 @@ export interface components {
        */
       urdf: string | null
     }
+    /**
+     * @description What a folder states of its end effector beyond the URDF: its `gripper.yaml`, every field of
+     *     which may be left out, and which a folder may leave out whole.
+     *
+     *     A folder with no `gripper.yaml` is an end effector the customer's code drives. One with a
+     *     `gripper.yaml` that does not say `external: true` is on our gripper motor, and takes the Anvil
+     *     gripper's motor, gains, angles and grip wherever it states none.
+     */
+    StatedGripper: {
+      /**
+       * Format: double
+       * @description On our motor: the motor angle with the jaws shut, degrees, the Anvil gripper's where left
+       *     out.
+       */
+      closed_deg?: number | null
+      /**
+       * @description Pairs of its links never checked against each other; every pair of them where empty, so
+       *     an end effector is never stopped by its own parts.
+       */
+      excluded_pairs?: string[][]
+      /**
+       * @description Whether the customer's own code drives it, rather than our gripper motor.
+       * @default false
+       */
+      external: boolean
+      /** @description On our motor: what to call it; the folder's name where left out. */
+      family?: string | null
+      /** @description On our motor: the grip assist, the Anvil gripper's where left out. */
+      grip_assist?: components['schemas']['GripAssist'] | null
+      /** @description On our motor: the motor, the Anvil gripper's where left out. */
+      joint?: components['schemas']['Joint'] | null
+      /**
+       * Format: double
+       * @description On our motor: the drive's velocity gain, the Anvil gripper's where left out.
+       */
+      kd?: number | null
+      /**
+       * Format: double
+       * @description On our motor: the drive's position gain, the Anvil gripper's where left out.
+       */
+      kp?: number | null
+      /**
+       * Format: double
+       * @description What the whole unit weighs, kilograms: its links' masses are scaled to add up to it. As
+       *     the URDF states them, or as weighed from its meshes, where left out.
+       */
+      mass_kg?: number | null
+      /** @description Where the URDF's root sits on the flange; on it, unmoved, where left out. */
+      mount?: components['schemas']['FlangeOffset'] | null
+      /**
+       * Format: double
+       * @description On our motor: the motor angle fully open, degrees, the Anvil gripper's where left out.
+       */
+      open_deg?: number | null
+      /**
+       * Format: double
+       * @description The widest it opens between the jaws, meters, of one on our motor: a sliding jaw's travel
+       *     where left out. Nothing to one the customer's code drives, which no grip commands.
+       */
+      opening_m?: number | null
+      /**
+       * Format: uint32
+       * @description The description schema the file is written in; this build's where left out.
+       */
+      schema_version?: number | null
+      /**
+       * @description The tool point the arm is steered by, in the flange's frame, meters, for a URDF with no
+       *     `hand_tcp` link; the middle of its outermost links where left out.
+       */
+      tcp_xyz_m?: number[] | null
+      /**
+       * @description On our motor: the joint of the URDF the motor turns; the one joint that moves on its own
+       *     where left out.
+       */
+      urdf_joint?: string | null
+      /**
+       * Format: double
+       * @description On our motor: how far `urdf_joint` moves per meter of opening; its travel over the opening
+       *     where left out.
+       */
+      urdf_joint_per_m?: number | null
+      /**
+       * Format: uint8
+       * @description On our motor: its hardware revision; 1 where left out.
+       */
+      version?: number | null
+    }
     /** @description How each controller drives an arm's chain joints. */
     TuningWire: {
       /** @description The `ee_pose` controller's, with its IK. */
@@ -7336,25 +8360,6 @@ export interface components {
       speed: components['schemas']['SpeedLimits']
     }
     /**
-     * @description A correction to one feedforward term of one joint: the term as computed times `scale`, plus
-     *     `offset_nm`. A model that is off by a factor or by a constant torque is corrected here; one
-     *     that is right needs neither. Every term a joint's feedforward sums is corrected the same way.
-     */
-    Correction: {
-      /**
-       * Format: double
-       * @description What is added after, newton meters.
-       * @default 0
-       */
-      offset_nm: number
-      /**
-       * Format: double
-       * @description What the term is multiplied by: 1 sends it as computed, 0 none of it.
-       * @default 1
-       */
-      scale: number
-    }
-    /**
      * @description What the `ee_pose` member latches through `Controller::configure`: each arm's tuning
      *     and the IK parameters its solves run with, in actuator order. `None` leaves that arm's as
      *     it is. A command's own [`IkParams`] win over the latched ones while it is tracked.
@@ -7378,67 +8383,6 @@ export interface components {
        * @description Each leader joint's kp as a share of its follower's, 0 (none) to [`MAX_STIFFNESS_SHARE`].
        */
       stiffness_share: number
-    }
-    /**
-     * @description The grip assist: a feedforward torque toward the commanded opening, on top of the
-     *     gripper's own gains. It is the gripper's force law — the drive's `kp` is a few per cent
-     *     of it — so these four numbers are what a gripper feels like.
-     *
-     *     Per tick, with `x` the jaw-opening error in meters, measured minus commanded:
-     *
-     *     ```text
-     *     closing (x > 0):  assist = max_torque_nm · tanh(stiffness_nm_per_m · x / max_torque_nm)
-     *     opening (x < 0):  assist = opening_scale · that, toward open
-     *     ```
-     *
-     *     Near the target the closing torque is `stiffness × x`; far from it, it sits at
-     *     `max_torque_nm`. The bend between the two is the knee,
-     *     `1.5 · max_torque_nm / stiffness_nm_per_m` meters of error, where tanh reaches 0.9. Dividing by
-     *     `max_torque_nm` inside the tanh is what keeps the slope at the target equal to
-     *     `stiffness_nm_per_m` whatever the torque is set to.
-     *
-     *     What each number does to the jaws:
-     *
-     *     - `max_torque_nm`: how hard the gripper squeezes, and how hard it pulls shut in free air —
-     *       so, against the drive's `kd`, how fast the jaws close. Raising it leaves the approach
-     *       as it was and moves the knee out.
-     *     - `stiffness_nm_per_m`: how much more it squeezes for every extra meter of bite past an object,
-     *       until it runs into `max_torque_nm`, and so how sharply the jaws stop on arrival. Higher
-     *       holds a width more tightly and hunts sooner; a gripper that hunts wants less of it. It
-     *       does not set the speed: a close longer than the knee runs at `max_torque_nm`.
-     *     - `opening_scale`: opening is this fraction of closing, force, speed and softness
-     *       together — the whole closing curve scaled, so the knee stays where it is. 1 is the
-     *       same both ways, 0.5 releases at half speed, 0 is opening assist off.
-     *     - `shut_torque_nm`: a floor under the closing torque while the command asks the jaws shut,
-     *       so a gripper closing on nothing holds itself there. Anything thicker than the knee in
-     *       the jaws puts the curve above it on its own.
-     *
-     *     A `max_torque_nm` of 0 is all of it off, leaving the gripper's own gains to move the jaws: where
-     *     `kp` is a few per cent of the assist, as on the Anvil gripper, they creep, at the pace `kp`
-     *     against `kd` sets. Torques are newton meters and the stiffness newton meters per meter of jaw
-     *     opening; the names carry no unit because a customer edits them.
-     */
-    GripAssist: {
-      /**
-       * Format: double
-       * @description Torque at saturation, newton meters: the squeeze, and the pull shut in free air.
-       */
-      max_torque_nm: number
-      /**
-       * Format: double
-       * @description Opening's share of the closing curve: its torque, speed and slope, all at once.
-       */
-      opening_scale: number
-      /**
-       * Format: double
-       * @description The least closing torque while the command asks the jaws shut, newton meters.
-       */
-      shut_torque_nm: number
-      /**
-       * Format: double
-       * @description The curve's slope at zero error, newton meters per meter of jaw opening.
-       */
-      stiffness_nm_per_m: number
     }
     /**
      * @description Linear map from a commanded jaw opening to the gripper motor angle: the gripper's
@@ -8029,6 +8973,43 @@ export interface components {
      *     faces.
      */
     QuestMotionFrame: 'gripper' | 'world'
+    /** @description How an episode's cameras are encoded. */
+    CompressSettings: {
+      /**
+       * Format: uint8
+       * @description x264's constant rate factor, 0 to 51: lower keeps more, and 23 is x264's own default.
+       * @default 23
+       */
+      crf: number
+      /**
+       * Format: double
+       * @description Seconds from one keyframe to the next, each camera's interval the nearest whole number of
+       *     its frames, at least one: shorter seeks faster in a viewer, longer keeps the file smaller.
+       * @default 1
+       */
+      keyframe_interval_s: number
+      /**
+       * @description How much time x264 spends per frame for the size.
+       * @default veryfast
+       */
+      preset: components['schemas']['X264Preset']
+    }
+    /**
+     * @description x264's presets, fastest first: each slower one spends more time per frame to make the same
+     *     quality smaller.
+     * @enum {string}
+     */
+    X264Preset:
+      | 'ultrafast'
+      | 'superfast'
+      | 'veryfast'
+      | 'faster'
+      | 'fast'
+      | 'medium'
+      | 'slow'
+      | 'slower'
+      | 'veryslow'
+      | 'placebo'
     /**
      * @description One arm of a robot: what it is, where it answers, what it does, and which arm it is
      *     where that means something.
@@ -8071,6 +9052,12 @@ export interface components {
       home?: components['schemas']['HomeWire-Input'] | null
       /** @description The chain joints in order; the gripper is not among them. */
       joints: components['schemas']['JointWire-Input'][]
+      /**
+       * @description How fast every controller moves it, whatever its section of `tuning` says; absent holds it
+       *     to the slowest its sections state, as an older release's wire does.
+       * @default null
+       */
+      speed_limits: components['schemas']['ArmSpeedLimitsWire'] | null
       /** @description The gains each controller drives its chain joints at. */
       tuning: components['schemas']['TuningWire-Input']
       /**
@@ -8137,6 +9124,27 @@ export interface components {
        */
       role: 'scene' | 'wrist'
     }
+    /** @description How an episode's cameras are encoded. */
+    'CompressSettings-Input': {
+      /**
+       * Format: uint8
+       * @description x264's constant rate factor, 0 to 51: lower keeps more, and 23 is x264's own default.
+       * @default 23
+       */
+      crf: number
+      /**
+       * Format: double
+       * @description Seconds from one keyframe to the next, each camera's interval the nearest whole number of
+       *     its frames, at least one: shorter seeks faster in a viewer, longer keeps the file smaller.
+       * @default 1
+       */
+      keyframe_interval_s: number
+      /**
+       * @description How much time x264 spends per frame for the size.
+       * @default veryfast
+       */
+      preset: components['schemas']['X264Preset']
+    }
     /**
      * @description A correction to one feedforward term of one joint: the term as computed times `scale`, plus
      *     `offset_nm`. A model that is off by a factor or by a constant torque is corrected here; one
@@ -8185,12 +9193,15 @@ export interface components {
        */
       tcp_max_mps: number
     }
-    /** @description A gripper the customer's own code drives over the arm's bus. */
+    /** @description A gripper the customer's own code drives. */
     'ExternalGripperWire-Input': {
       /** @description The standard CAN IDs its code sends and answers on, on the arm's bus. */
       can_ids: number[]
+      /** @description Pairs of its URDF's links no clearance checks against each other. */
+      excluded_pairs?: string[][]
       /**
-       * @description Its mass, in the frame of the `hand` link it bolts to; none where omitted.
+       * @description Mass bolted onto the arm's `hand`, in that link's frame, on top of what its URDF's links
+       *     carry; none where omitted.
        * @default {
        *       "com_m": [
        *         0,
@@ -8209,6 +9220,11 @@ export interface components {
        *     }
        */
       inertial: components['schemas']['InertialWire']
+      /**
+       * @description Its URDF fragment, grafted onto the arm's `hand`, each joint of it that moves on its own a
+       *     joint the customer's code drives; absent for one stated by its CAN IDs alone.
+       */
+      urdf?: string | null
     }
     /** @description A finger set: its name under the gripper's `fingers/`, and its URDF fragment. */
     'FingerSetWire-Input': {
@@ -8222,8 +9238,66 @@ export interface components {
       urdf: string | null
     }
     /**
+     * @description Where an end effector's own root frame sits on the arm's flange: the URDF's root link is
+     *     moved by this, so a URDF drawn about its own origin lands where the unit bolts on.
+     */
+    'FlangeOffset-Input': {
+      /**
+       * @description Its roll, pitch and yaw about the flange's fixed x, y and z, degrees.
+       * @default [
+       *       0,
+       *       0,
+       *       0
+       *     ]
+       */
+      rpy_deg: number[]
+      /**
+       * @description The root frame's origin in the flange's frame, meters; z points out of the flange.
+       * @default [
+       *       0,
+       *       0,
+       *       0
+       *     ]
+       */
+      xyz_m: number[]
+    }
+    /**
+     * @description An end effector read from a folder, as `ArmGripper::import` reads it: the gripper an arm's
+     *     description states, and what reading it stated, came to and assumed.
+     */
+    'GripperImportWire-Input': {
+      /** @description Everything assumed or changed, in the order it was done. */
+      assumptions: components['schemas']['Assumption'][]
+      /** @description The gripper, each mesh of its URDF named by its absolute path. */
+      gripper: components['schemas']['ArmGripperWire-Input']
+      /** @description Each joint of the URDF that moves, in its order. */
+      joints: components['schemas']['ImportedJoint-Input'][]
+      /**
+       * Format: double
+       * @description What the unit weighs as read, kilograms.
+       */
+      mass_kg: number
+      /**
+       * @description The fixed joint of the gripper's URDF whose origin is where the unit sits on the flange,
+       *     the settings' `mount`.
+       */
+      mount_joint: string
+      /**
+       * @description The settings as read: each field one driving it uses, with what it came to where the
+       *     folder left it out.
+       */
+      resolved: components['schemas']['StatedGripper-Input']
+      /** @description The settings as the folder states them: nothing for a field it leaves out. */
+      stated: components['schemas']['StatedGripper-Input']
+      /**
+       * @description The fixed joint of the gripper's URDF placing the tool frame, the settings' `tcp_xyz_m`;
+       *     `None` for a URDF carrying its own `hand_tcp` link, which no `tcp_xyz_m` moves.
+       */
+      tool_joint?: string | null
+    }
+    /**
      * @description The gripper an arm carries: the one motor driving its fingers, the map from a
-     *     commanded jaw opening to its angle, and its own mass.
+     *     commanded jaw opening to its angle, the URDF joint it turns, the mass of its body and its URDF.
      */
     'GripperWire-Input': {
       /**
@@ -8238,14 +9312,30 @@ export interface components {
        * @description Motor angle with the jaws shut, degrees.
        */
       closed_deg: number
+      /**
+       * @description Pairs of its links no clearance checks against each other.
+       * @default []
+       */
+      excluded_pairs: string[][]
       /** @description Family, e.g. `anvil-gripper`. */
       family: string
-      /** @description The finger set laid over it, where the unit's fingers are interchangeable. */
-      fingers?: components['schemas']['FingerSetWire-Input'] | null
+      /**
+       * @description The finger set laid over it, where the unit's fingers are interchangeable. Absent in a wire
+       *     written while a gripper's URDF carried its fingers: the set its family and version ship
+       *     with, for a gripper whose `urdf` is theirs, and none for one with a URDF of its own.
+       * @default null
+       */
+      fingers: components['schemas']['FingerSetWire-Input'] | null
       /** @description The grip assist. */
       grip_assist: components['schemas']['GripAssistWire']
-      /** @description The unit's mass, in the frame of the link its fingers hang from. */
-      inertial: components['schemas']['InertialWire']
+      /**
+       * @description Mass bolted onto its URDF's root link, in the frame of the arm's `hand` it joins, on top of
+       *     what the URDF's links carry. Absent in a wire written while a gripper's URDF carried all its
+       *     mass: the mass its family and version ship, for a gripper whose `urdf` is theirs, and none
+       *     for one with a URDF of its own.
+       * @default null
+       */
+      inertial: components['schemas']['InertialWire'] | null
       /** @description The gripper motor. */
       joint: components['schemas']['JointWire-Input']
       /**
@@ -8269,11 +9359,24 @@ export interface components {
        */
       opening_m: number
       /**
-       * @description The unit's URDF: the fragment `RobotConfig::composed_urdf` grafts onto the arm's `hand`.
-       *     `None` for the one its family and version ship, named rather than copied.
+       * @description The unit's URDF: the fragment `RobotConfig::composed_urdf` grafts onto the arm's `hand`,
+       *     carrying its mass. `None` for the one its family and version ship, named rather than copied.
        * @default null
        */
       urdf: string | null
+      /**
+       * @description The joint of its URDF the motor turns; `finger_joint1`, the one every gripper turned, in a
+       *     wire written before a gripper named its own.
+       * @default finger_joint1
+       */
+      urdf_joint: string
+      /**
+       * Format: double
+       * @description How far `urdf_joint` moves per meter of jaw opening, in its own units; 0.5, each of two
+       *     fingers sliding half of it, in a wire written before a gripper stated it.
+       * @default 0.5
+       */
+      urdf_joint_per_m: number
       /**
        * Format: uint8
        * @description Hardware revision, e.g. `1`.
@@ -8376,6 +9479,70 @@ export interface components {
        */
       tcp_speed_mps: number
     }
+    /** @description A joint of an end effector's URDF that moves, as it was read. */
+    'ImportedJoint-Input': {
+      /**
+       * Format: double
+       * @description The bottom of its travel.
+       */
+      lower: number
+      /** @description The joint it follows as a `<mimic>`; `None` for one that moves on its own. */
+      mimics?: string | null
+      /** @description Its name in the URDF. */
+      name: string
+      /** @description Whether it slides, in meters, rather than turns, in radians. */
+      prismatic: boolean
+      /**
+       * Format: double
+       * @description The top of its travel.
+       */
+      upper: number
+    }
+    /**
+     * @description One joint: the motor that drives it and how far it may go. How hard a controller drives it
+     *     is that controller's section of the arm's [`TuningDescription`].
+     */
+    'Joint-Input': {
+      /**
+       * @description What the gravity feedforward torque is corrected by before it is sent; as computed
+       *     unless stated, which is right for an arm whose URDF inertials are fitted.
+       * @default {
+       *       "offset_nm": 0,
+       *       "scale": 1
+       *     }
+       */
+      gravity: components['schemas']['Correction-Input']
+      /** @description Travel in the joint's own frame; a reflected joint negates it on the right arm. */
+      limits: components['schemas']['Limits-Input']
+      /**
+       * Format: uint8
+       * @description Address the motor replies on.
+       */
+      master_id: number
+      /**
+       * @description Damiao model, e.g. `DM8009`.
+       *
+       *     Parsed as the description loads, so no tool has to cope with a name this build
+       *     does not know — and none can quietly substitute a default whose scaling maxima
+       *     would decode every velocity and torque wrongly.
+       */
+      model: string
+      /** @description Assembly-side motor name, e.g. `J1`. This is what the bench tools print. */
+      motor: string
+      /** @description The joint's name, e.g. `joint_1`; a gripper's motor is `gripper`. */
+      name: string
+      /**
+       * @description Whether this joint's convention negates between the two arms, because they are
+       *     mirror-image builds. A symmetric robot reflects nothing.
+       * @default false
+       */
+      reflected: boolean
+      /**
+       * Format: uint8
+       * @description Address the motor listens on.
+       */
+      slave_id: number
+    }
     /**
      * @description What the `joint` member latches through `Controller::configure`: each arm's tuning, in
      *     actuator order. `None` leaves that arm's as it is.
@@ -8476,6 +9643,29 @@ export interface components {
        *     correction and its guards are taken from it.
        */
       tuning: (components['schemas']['ArmTuning-Input'] | null)[]
+    }
+    /**
+     * @description What one joint may be commanded to: its travel, degrees, in the joint's own frame, and its top
+     *     speed.
+     */
+    'Limits-Input': {
+      /**
+       * Format: float
+       * @description Maximum, degrees.
+       */
+      max_deg: number
+      /**
+       * Format: float
+       * @description The fastest a target may move, degrees per second; `None` states no top speed, which
+       *     leaves the joint's speed unguarded.
+       * @default null
+       */
+      max_dps: number | null
+      /**
+       * Format: float
+       * @description Minimum, degrees.
+       */
+      min_deg: number
     }
     /**
      * @description Where a workcell bolts one copy of its variant's unit: the copy's name prefix, where its base
@@ -8717,6 +9907,93 @@ export interface components {
       /** Format: double */
       tcp_max_mps?: number | null
     }
+    /**
+     * @description What a folder states of its end effector beyond the URDF: its `gripper.yaml`, every field of
+     *     which may be left out, and which a folder may leave out whole.
+     *
+     *     A folder with no `gripper.yaml` is an end effector the customer's code drives. One with a
+     *     `gripper.yaml` that does not say `external: true` is on our gripper motor, and takes the Anvil
+     *     gripper's motor, gains, angles and grip wherever it states none.
+     */
+    'StatedGripper-Input': {
+      /**
+       * Format: double
+       * @description On our motor: the motor angle with the jaws shut, degrees, the Anvil gripper's where left
+       *     out.
+       */
+      closed_deg?: number | null
+      /**
+       * @description Pairs of its links never checked against each other; every pair of them where empty, so
+       *     an end effector is never stopped by its own parts.
+       */
+      excluded_pairs?: string[][]
+      /**
+       * @description Whether the customer's own code drives it, rather than our gripper motor.
+       * @default false
+       */
+      external: boolean
+      /** @description On our motor: what to call it; the folder's name where left out. */
+      family?: string | null
+      /** @description On our motor: the grip assist, the Anvil gripper's where left out. */
+      grip_assist?: components['schemas']['GripAssist'] | null
+      /** @description On our motor: the motor, the Anvil gripper's where left out. */
+      joint?: components['schemas']['Joint-Input'] | null
+      /**
+       * Format: double
+       * @description On our motor: the drive's velocity gain, the Anvil gripper's where left out.
+       */
+      kd?: number | null
+      /**
+       * Format: double
+       * @description On our motor: the drive's position gain, the Anvil gripper's where left out.
+       */
+      kp?: number | null
+      /**
+       * Format: double
+       * @description What the whole unit weighs, kilograms: its links' masses are scaled to add up to it. As
+       *     the URDF states them, or as weighed from its meshes, where left out.
+       */
+      mass_kg?: number | null
+      /** @description Where the URDF's root sits on the flange; on it, unmoved, where left out. */
+      mount?: components['schemas']['FlangeOffset-Input'] | null
+      /**
+       * Format: double
+       * @description On our motor: the motor angle fully open, degrees, the Anvil gripper's where left out.
+       */
+      open_deg?: number | null
+      /**
+       * Format: double
+       * @description The widest it opens between the jaws, meters, of one on our motor: a sliding jaw's travel
+       *     where left out. Nothing to one the customer's code drives, which no grip commands.
+       */
+      opening_m?: number | null
+      /**
+       * Format: uint32
+       * @description The description schema the file is written in; this build's where left out.
+       */
+      schema_version?: number | null
+      /**
+       * @description The tool point the arm is steered by, in the flange's frame, meters, for a URDF with no
+       *     `hand_tcp` link; the middle of its outermost links where left out.
+       */
+      tcp_xyz_m?: number[] | null
+      /**
+       * @description On our motor: the joint of the URDF the motor turns; the one joint that moves on its own
+       *     where left out.
+       */
+      urdf_joint?: string | null
+      /**
+       * Format: double
+       * @description On our motor: how far `urdf_joint` moves per meter of opening; its travel over the opening
+       *     where left out.
+       */
+      urdf_joint_per_m?: number | null
+      /**
+       * Format: uint8
+       * @description On our motor: its hardware revision; 1 where left out.
+       */
+      version?: number | null
+    }
     /** @description The temperature levels, and how far a motor must cool under one before it lets go. */
     'TemperatureLimits-Input': {
       /**
@@ -8942,6 +10219,86 @@ export interface operations {
         content: {
           'application/json': components['schemas']['FaultReplay'] | null
         }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  put_robot_external_commanded_api_v1_robot_external_commanded_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ExternalPositions']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  put_robot_external_reported_api_v1_robot_external_reported_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ExternalPositions']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
       }
       /** @description Refused: `code` says why, `message` what to do */
       '4XX': {
@@ -10654,6 +12011,372 @@ export interface operations {
       }
     }
   }
+  post_workcell_camera_links_api_v1_workcell_camera_links_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RobotConfigWire-Input']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': string[]
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_workcell_preset_camera_links_api_v1_workcell_presets__name__camera_links_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        name: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': string[]
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  post_workcell_drawn_api_v1_workcell_drawn_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RobotConfigWire-Input']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['DrawnRobot']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_workcell_end_effector_template_api_v1_workcell_end_effectors_template_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/zip': unknown
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_workcell_end_effectors_api_v1_workcell_end_effectors_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UploadedEndEffector'][]
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  post_workcell_end_effectors_api_v1_workcell_end_effectors_post: {
+    parameters: {
+      query?: {
+        on_our_motor?: boolean
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_post_workcell_end_effectors_api_v1_workcell_end_effectors_post']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UploadedEndEffector']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  put_workcell_end_effector_settings_api_v1_workcell_end_effectors__name__settings_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        name: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StatedGripper-Input']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UploadedEndEffector']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_workcell_end_effector_download_api_v1_workcell_end_effectors__name__download_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        name: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/zip': unknown
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  delete_workcell_end_effector_api_v1_workcell_end_effectors__name__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        name: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
   get_workcell_lenses_api_v1_workcell_lenses_get: {
     parameters: {
       query?: never
@@ -10850,46 +12573,6 @@ export interface operations {
       }
     }
   }
-  get_workcell_preset_camera_links_api_v1_workcell_presets__name__camera_links_get: {
-    parameters: {
-      query?: never
-      header?: never
-      path: {
-        name: string
-      }
-      cookie?: never
-    }
-    requestBody?: never
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': string[]
-        }
-      }
-      /** @description Refused: `code` says why, `message` what to do */
-      '4XX': {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['ErrorBody']
-        }
-      }
-      /** @description Failed: `code` says where, `message` what happened */
-      '5XX': {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['ErrorBody']
-        }
-      }
-    }
-  }
   get_workcell_urdf_api_v1_workcell_urdf_get: {
     parameters: {
       query?: never
@@ -10986,6 +12669,86 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['Placement']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_workcell_limits_api_v1_workcell_limits_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MotionLimits']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  put_workcell_limits_api_v1_workcell_limits_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SpeedLimitsChange']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MotionLimits']
         }
       }
       /** @description Refused: `code` says why, `message` what to do */
@@ -12616,6 +14379,170 @@ export interface operations {
       }
     }
   }
+  get_activation_guard_api_v1_activation_guard_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ActivationGuardView']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  patch_activation_guard_api_v1_activation_guard_patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          [key: string]: unknown
+        }
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ActivationGuardView']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  get_compression_api_v1_compression_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CompressionView']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  patch_compression_api_v1_compression_patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          [key: string]: unknown
+        }
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CompressionView']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
   get_engagement_api_v1_engagement_get: {
     parameters: {
       query?: never
@@ -13070,6 +14997,90 @@ export interface operations {
         }
         content: {
           'image/jpeg': unknown
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  post_camera_relink_api_v1_cameras_devices_relink_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CameraDevice']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Relink']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  post_camera_usb_controller_recover_api_v1_cameras_usb_controller_recover_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UsbControllerRecovery']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CameraStatus'][]
         }
       }
       /** @description Refused: `code` says why, `message` what to do */
@@ -15031,6 +17042,44 @@ export interface operations {
       }
     }
   }
+  get_hardware_can_api_v1_hardware_can_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CanLink'][]
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
   put_hardware_enabled_api_v1_hardware_enabled_put: {
     parameters: {
       query?: never
@@ -15850,6 +17899,48 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['HostSetup']
+        }
+      }
+      /** @description Refused: `code` says why, `message` what to do */
+      '4XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Failed: `code` says where, `message` what happened */
+      '5XX': {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  post_system_can_card_recover_api_v1_system_can_card_recover_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CanCardRecovery']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CanCard'] | null
         }
       }
       /** @description Refused: `code` says why, `message` what to do */

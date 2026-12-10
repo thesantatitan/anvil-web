@@ -1,11 +1,24 @@
-import { CameraOff, Check, ChevronDown, Maximize2, Plus, RefreshCw, Save, Undo2, X } from 'lucide-react'
+import {
+  CameraOff,
+  Check,
+  ChevronDown,
+  Maximize2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  TriangleAlert,
+  Undo2,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { call, client, type Schemas } from '@/api/client'
 import { useHostLimits } from '@/api/robot'
-import { defaultMode, type CameraConfig, type WorkcellWire } from '@/api/workcell'
+import { defaultMode, lensLabel, type CameraConfig, type WorkcellWire } from '@/api/workcell'
 import { CameraView } from '@/components/CameraView'
 import { ErrorNote } from '@/components/ErrorNote'
+import { Serial } from '@/components/Serial'
 import { Button } from '@/components/ui/Button'
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/Dialog'
 import { Spinner } from '@/components/ui/Spinner'
@@ -16,6 +29,7 @@ import { cn } from '@/lib/utils'
 import { CameraFocus } from '../setup/CameraFocus'
 import { CameraControls } from './CameraControls'
 import { CameraPrivacy } from './CameraPrivacy'
+import { CameraRestart, UsbControllerRecovery } from './CameraRestart'
 import {
   cameraLocations,
   initialPicks,
@@ -46,6 +60,8 @@ export function Cameras({ saved, onSaved }: { saved: WorkcellWire | null | undef
   return (
     <div className="flex flex-col gap-6">
       <CameraSetup saved={saved} onSaved={onSaved} />
+      <CameraRestart />
+      <UsbControllerRecovery />
       <CameraPrivacy />
     </div>
   )
@@ -157,6 +173,7 @@ export function CameraEditor({ saved, onSaved }: { saved: WorkcellWire; onSaved:
                   links={links}
                   lenses={lenses}
                   onChange={(next) => change(pick.key, next)}
+                  onRestarted={readDevices}
                 />
               ))}
             </div>
@@ -179,6 +196,7 @@ export function CameraEditor({ saved, onSaved }: { saved: WorkcellWire; onSaved:
                   pick={pick}
                   streamed={streamOf(pick, initial)}
                   onAdd={() => change(pick.key, { included: true })}
+                  onRestarted={readDevices}
                 />
               ))}
             </div>
@@ -215,8 +233,53 @@ export function CameraEditor({ saved, onSaved }: { saved: WorkcellWire; onSaved:
   )
 }
 
+/**
+ * Why a camera that links at USB 3 offers only its slower modes, while it is at USB 2, and Restart it, which most often
+ * brings it back at USB 3 and then looks again; nothing otherwise.
+ */
+function Usb2Note({ pick, onRestarted }: { pick: CameraPick; onRestarted: () => void }) {
+  const action = useAction()
+  // How many times the last restart tried, when the camera came back at USB 2 each time.
+  const [stayed, setStayed] = useState<number | null>(null)
+  if (pick.usbLink !== 'usb2_fallback') return null
+  const restart = () =>
+    action.run('restart', async () => {
+      const relinked = await call(client.POST('/api/v1/cameras/devices/relink', { body: { device: pick.device } }))
+      setStayed(relinked.usb_link === 'usb3' ? null : relinked.restarts)
+      onRestarted()
+    })
+  const text =
+    stayed === null
+      ? 'Came up at USB 2, not USB 3, so it offers only its slower modes. Restart it, and it most often comes back at USB 3.'
+      : `Restarted ${stayed === 1 ? 'once' : `${stayed} times`}, it came back at USB 2 each time: unplug it and plug it ` +
+        'back in, firmly, or try another cable or port. Then look again.'
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <div className="flex w-full items-center gap-2 rounded-sm bg-warn-bg px-2.5 py-1 text-[13px] text-warn">
+        <TriangleAlert className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 break-words">{text}</span>
+        <Button variant="quiet" size="sm" disabled={action.pending !== null} onClick={restart}>
+          {action.pending === 'restart' ? <Spinner className="size-4" /> : <RotateCcw className="size-4" />}
+          Restart it
+        </Button>
+      </div>
+      <ErrorNote error={action.error} />
+    </div>
+  )
+}
+
 /** A camera on the box that is not the workcell's: what it sees, what it is, and Add. */
-function DetectedRow({ pick, streamed, onAdd }: { pick: CameraPick; streamed: string | null; onAdd: () => void }) {
+function DetectedRow({
+  pick,
+  streamed,
+  onAdd,
+  onRestarted,
+}: {
+  pick: CameraPick
+  streamed: string | null
+  onAdd: () => void
+  onRestarted: () => void
+}) {
   const label =
     pick.device === '' ? `${pick.link}, rendered by the sim` : (pick.deviceName?.replace(/:$/, '') ?? pick.device)
   return (
@@ -225,10 +288,12 @@ function DetectedRow({ pick, streamed, onAdd }: { pick: CameraPick; streamed: st
       <span className="min-w-0 flex-1 truncate text-sm" title={pick.device}>
         {label}
       </span>
+      <Serial serial={pick.serial} />
       <Button variant="quiet" size="sm" aria-label={`Add ${label}`} onClick={onAdd}>
         <Plus className="size-4" />
         Add
       </Button>
+      <Usb2Note pick={pick} onRestarted={onRestarted} />
     </div>
   )
 }
@@ -243,12 +308,14 @@ function PickRow({
   links,
   lenses,
   onChange,
+  onRestarted,
 }: {
   pick: CameraPick
   streamed: string | null
   links: string[]
   lenses: Schemas['LensFov'][]
   onChange: (pick: Partial<CameraPick>) => void
+  onRestarted: () => void
 }) {
   const [more, setMore] = useState(false)
   return (
@@ -287,6 +354,7 @@ function PickRow({
         <span className="min-w-0 flex-1 truncate text-[13px] text-muted" title={pick.device}>
           {pick.device === '' ? 'Rendered by the sim' : (pick.deviceName?.replace(/:$/, '') ?? 'Not plugged in')}
         </span>
+        <Serial serial={pick.serial} />
         {pick.plugged && (
           <Button variant="ghost" size="sm" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronDown className={cn('size-4 transition-transform', !more && '-rotate-90')} />
@@ -303,6 +371,7 @@ function PickRow({
           <X className="size-4" />
         </Button>
       </div>
+      <Usb2Note pick={pick} onRestarted={onRestarted} />
       {more && (
         <div className="flex flex-col gap-2 pl-51">
           <ModePicker device={pick.device} mode={pick.mode} onChange={(mode) => onChange({ mode })} />
@@ -436,10 +505,4 @@ function Preview({ streamed, name }: { streamed: string | null; name: string }) 
       </DialogContent>
     </Dialog>
   )
-}
-
-/** A lens's name as a person reads it: `pseudo_fisheye` is Pseudo-fisheye. */
-function lensLabel(lens: Schemas['Lens']): string {
-  const words = lens.replaceAll('_', '-')
-  return words.charAt(0).toUpperCase() + words.slice(1)
 }

@@ -6,9 +6,12 @@ A beta is offered to a machine already running one, whose updates stay on them; 
 the newest beta and updating to it, which is `anvil-web update --betas`.
 
 Installed with `uv tool install anvil-web`, the update installs the newest with it again. Where `anvil-web setup` made
-the web app a service, it is `anvil-web update` as root, given the user's password, which also sets the machine up again
-for what the new release needs and restarts the service; a unit of its own runs it, so it outlives that restart.
+the web app a service, it is `anvil-web update` as root, which also sets the machine up again for what the new release
+needs and restarts the service; a unit of its own runs it, so it outlives that restart, and the rule setup wrote lets
+sudo start it without the user's password.
 Installed any other way, into an environment of the user's own or from a checkout, the page says what to run instead.
+On Windows, which deletes no file a running program holds, the web app exits and a reinstall outside its environment
+installs the new release, then starts it again.
 """
 
 import getpass
@@ -31,7 +34,6 @@ from .models import ApiError, BetaRelease, RemoteSupport, SoftwareStatus
 from .service import PYTHON, SDK, SDK_VERSION, UV_TOOL, WEB, WEB_VERSION, how_to_update
 
 PYPI_JSON = "https://pypi.org/pypi/{package}/json"
-UPDATE_UNIT = "anvil-update"
 SUPPORT_UNIT = "anvil-remote-support.service"
 # What the installed web app requires, read once: an update takes its metadata away while this process still runs.
 WEB_REQUIREMENTS = importlib.metadata.requires(WEB) or []
@@ -41,6 +43,9 @@ CHECK_TIMEOUT_S = 10
 COMMAND_TIMEOUT_S = 10
 # The lines of the last update's output the page shows.
 LOG_LINES = 20
+# How long the web app keeps answering once a Windows update starts, so the page hears it did, before it exits for the
+# reinstall that waits on it.
+EXIT_DELAY_S = 0.5
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +151,7 @@ class Software:
 
     def updating(self) -> bool:
         """Whether an update is installing, by hand here or as its own unit, which ends in this process restarting."""
-        return self._upgrading.is_set() or service.unit_active(unit=f"{UPDATE_UNIT}.service")
+        return self._upgrading.is_set() or service.unit_active(unit=f"{service.UPDATE_UNIT}.service")
 
     def status(self) -> SoftwareStatus:
         latest, sdk_latest = self._latest
@@ -159,42 +164,34 @@ class Software:
             betas=Version(WEB_VERSION).is_prerelease,
             updating=self.updating(),
             command=None if UV_TOOL else how_to_update(),
-            needs_password=service.running_as_service(),
-            log=self._log[-LOG_LINES:] if self._log else service.journal(unit=UPDATE_UNIT, lines=LOG_LINES),
+            needs_password=service.running_as_service() and not service.allowed_without_password(),
+            log=self._log[-LOG_LINES:] if self._log else _last_update_log(),
         )
 
     def update(self, password: str | None, betas: bool) -> None:
         """Starts the update, to the newest beta where `betas`: as a unit of its own through sudo where the web app is a
-        service, which restarts it into the new release; otherwise `uv tool install` here, and then this process again,
-        on the new release."""
+        service, which restarts it into the new release, refused as `password_required` where no rule of setup's lets
+        sudo start it without `password`; on Windows `reinstall.py` once this process exits, which starts it again;
+        otherwise `uv tool install` here, and then this process again, on the new release."""
         if not UV_TOOL:
             raise ApiError(status_code=409, code="not_a_tool", message=f"not installed with uv tool: {how_to_update()}")
-        uv = service.uv()
+        uv = service.uv(user=getpass.getuser())
         if uv is None:
             raise ApiError(status_code=409, code="no_uv", message=service.NO_UV)
         if service.running_as_service():
             service.sudo(
-                args=[
-                    "/usr/bin/systemd-run",
-                    f"--unit={UPDATE_UNIT}",
-                    "--collect",
-                    "--quiet",
-                    # A unit starts with systemd's environment, not sudo's, so it is told this itself.
-                    "--setenv=PYTHONDONTWRITEBYTECODE=1",
-                    str(Path(sys.executable).with_name(WEB)),
-                    "update",
-                    "--user",
-                    getpass.getuser(),
-                    "--uv",
-                    uv,
-                    *(["--betas"] if betas else []),
-                ],
+                args=service.update_as_unit(user=getpass.getuser(), betas=betas),
                 password=password,
                 doing="start the update",
             )
             return
         self._log = []
         self._upgrading.set()
+        if sys.platform == "win32":
+            service.reinstall_from_outside(uv=uv, version=None, betas=betas, restart=True)
+            # A moment after answering, as a port change restarts, so the page hears the update started.
+            threading.Timer(interval=EXIT_DELAY_S, function=os._exit, args=(0,)).start()
+            return
         threading.Thread(target=self._upgrade_and_restart, args=(uv, betas), name="update", daemon=True).start()
 
     def _upgrade_and_restart(self, uv: str, betas: bool) -> None:
@@ -224,6 +221,16 @@ class Software:
         logger.info("upgraded with uv tool; starting again on the new release")
         # The same command again, now the upgraded one; the sim's server, on a pipe this closes, goes with this process.
         os.execv(sys.argv[0], sys.argv)  # noqa: S606
+
+
+def _last_update_log() -> list[str]:
+    """What the last update said: its unit's journal, where a service ran it, or on Windows the reinstall's log."""
+    if sys.platform == "win32":
+        try:
+            return service.REINSTALL_LOG.read_text(encoding="utf-8").splitlines()[-LOG_LINES:]
+        except OSError:
+            return []
+    return service.journal(unit=service.UPDATE_UNIT, lines=LOG_LINES)
 
 
 def remote_support() -> RemoteSupport:

@@ -26,6 +26,27 @@ export interface StateData {
   gain_ramp: number | null
   achieved_hz: number
   late_us: number
+  /**
+   * Where each joint of an external gripper stands, by the `external` its `UrdfJoint` numbers it with: as the hw
+   * interface measured it, as the sim does, else as the customer's code last reported it; `null` for neither.
+   */
+  external_q: (number | null)[]
+  /** Whether each of `external_q` is the hw interface's measurement rather than the code's report. */
+  external_measured: boolean[]
+  /** How long ago the customer's code last reported each joint, seconds; `null` for one never reported. */
+  external_reported_age_s: (number | null)[]
+  /** What each joint was last commanded to; `null` for one never commanded. */
+  external_q_commanded: (number | null)[]
+  /** Who last commanded each joint: `code`, or the name of the controller whose grip did; `null` for never. */
+  external_commanded_by: (string | null)[]
+  /** How long ago each joint was last commanded, seconds; `null` for one never commanded. */
+  external_commanded_age_s: (number | null)[]
+  /** The frames the loop has sent each actuator's drive since the robot came up; all zeros in the sim. */
+  frames_sent: number[]
+  /** The replies that came back to them. */
+  frames_answered: number[]
+  /** Of those sent, the ones the kernel refused for a full transmit queue: commands that never left the computer. */
+  frames_refused: number[]
 }
 
 /** What each rated topic carries, per `GET /api/v1/stream/topics`. */
@@ -46,7 +67,16 @@ export interface Latest<T extends Topic> {
   t_ns: number | null
 }
 
-export type EventKind = 'phase' | 'fault' | 'driver' | 'settings' | 'recording' | 'lerobot' | 'refused' | 'headset'
+export type EventKind =
+  | 'phase'
+  | 'fault'
+  | 'driver'
+  | 'settings'
+  | 'recording'
+  | 'lerobot'
+  | 'refused'
+  | 'headset'
+  | 'button'
 
 /** One event, as it happens; `t_ns` is the backend host's CLOCK_MONOTONIC, `at` its wall clock (ISO 8601). */
 export interface StreamEvent {
@@ -54,6 +84,8 @@ export interface StreamEvent {
   message: string
   t_ns: number
   at: string
+  /** What a `button` event names: the `action` pressed, `held` and, when refused, why. */
+  fields: Record<string, string>
 }
 
 interface Want {

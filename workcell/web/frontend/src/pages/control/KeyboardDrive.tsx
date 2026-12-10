@@ -26,7 +26,7 @@ const STATE_RATE_HZ = 30
 export function KeyboardDrive({ glance, fullscreen = false }: { glance: Glance; fullscreen?: boolean }) {
   const { motors, saved } = glance
   const { joints, urdf } = useHealth()
-  const q = useTopic('state', STATE_RATE_HZ)?.data?.q
+  const state = useTopic('state', STATE_RATE_HZ)?.data
   const headingRef = useRef<(() => number) | null>(null)
   const heading = useCallback(() => headingRef.current?.() ?? 0, [])
   const drive = useDrive(glance, heading)
@@ -70,7 +70,8 @@ export function KeyboardDrive({ glance, fullscreen = false }: { glance: Glance; 
               joints={joints}
               labels={labels}
               actuatorArm={actuatorArm}
-              q={q}
+              q={state?.q}
+              externalQ={state?.external_q}
               arms={status?.arms ?? []}
               driven={status?.driven ?? null}
               headingRef={headingRef}

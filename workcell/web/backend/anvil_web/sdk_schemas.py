@@ -1,12 +1,13 @@
 """The JSON Schema of what crosses the API as the SDK's own JSON: the workcell, each controller's settings, the force
-feedback, the protection limits, and the Quest's and the keyboard's setups. The SDK states each; this places them among
-the OpenAPI document's components and gives the routes types that point at them, so the TS client is generated from
-the Rust types rather than from a copy of them here."""
+feedback, the protection limits, the Quest's and the keyboard's setups, and the compression settings. The SDK states
+each; this places them among the OpenAPI document's components and gives the routes types that point at them, so the TS
+client is generated from the Rust types rather than from a copy of them here."""
 
 from typing import Annotated, Any
 
 import anvil.apps
 import anvil.control
+import anvil.recorder
 import anvil.workcell
 from pydantic import WithJsonSchema
 
@@ -23,7 +24,7 @@ MARKER = "x-anvil-sdk-schema"
 def _defs(written: bool) -> dict[str, Any]:
     """Every schema the SDK states, by name, each library's together."""
     defs: dict[str, Any] = {}
-    for module in (anvil.workcell, anvil.control, anvil.apps):
+    for module in (anvil.workcell, anvil.control, anvil.apps, anvil.recorder):
         for name, schema in module.json_schema(written=written)["$defs"].items():
             if defs.setdefault(name, schema) != schema:
                 message = f"two SDK libraries state a schema named {name} differently; rename one in the Rust"
@@ -123,6 +124,9 @@ def _typed(names: list[str]) -> Any:  # noqa: ANN401  an Annotated type
 
 # The SDK's own JSON, as the routes take and give it.
 Workcell = _typed(names=["WorkcellConfigWire"])
+RobotConfig = _typed(names=["RobotConfigWire"])
+GripperImport = _typed(names=["GripperImportWire"])
+StatedGripper = _typed(names=["StatedGripper"])
 ControllerSettings = _typed(
     names=[
         "JointControllerSettings",
@@ -135,3 +139,4 @@ ForceFeedback = _typed(names=["ForceFeedback"])
 ProtectionLimits = _typed(names=["ProtectionLimits"])
 QuestConfig = _typed(names=["QuestConfigWire"])
 KeyboardConfig = _typed(names=["KeyboardConfigWire"])
+CompressSettings = _typed(names=["CompressSettings"])

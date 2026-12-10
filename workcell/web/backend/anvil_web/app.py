@@ -36,8 +36,8 @@ import anvil.sim
 import anvil.workcell
 from anvil._telemetry import report, track
 from anvil.apps import QUEST_BUTTONS
-from anvil.camera import CameraControl, Mode, VideoDevice
-from fastapi import APIRouter, Body, FastAPI, HTTPException, Query, Request, Response, WebSocket
+from anvil.camera import CameraControl, Mode, Relink, VideoDevice
+from fastapi import APIRouter, Body, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -55,8 +55,10 @@ from . import (
     archive,
     burn_in,
     camera_stream,
+    compression,
     config,
     diagnostics,
+    end_effectors,
     errors,
     hardware,
     homing,
@@ -64,6 +66,7 @@ from . import (
     inspection,
     lerobot,
     logs,
+    motion_limits,
     motors,
     network,
     origin,
@@ -95,6 +98,7 @@ from .lerobot import Exporter
 from .live import Live
 from .models import (
     NOT_UP,
+    ActivationGuardView,
     AnnotationPresetEdit,
     ApiError,
     ArmPresetCreate,
@@ -105,10 +109,15 @@ from .models import (
     BurnInStatus,
     CalibrationSaved,
     CameraControlSet,
+    CameraDevice,
     CameraStatus,
+    CanCard,
+    CanCardRecovery,
+    CanLink,
     CollisionBox,
     Collisions,
     CommandNotApplied,
+    CompressionView,
     ControllerChoice,
     ControllerStatus,
     Dataset,
@@ -116,6 +125,7 @@ from .models import (
     DeclaredChannel,
     Discarded,
     Disk,
+    DrawnRobot,
     DriverAttach,
     DriverInfo,
     DriverState,
@@ -134,6 +144,7 @@ from .models import (
     Event,
     ExportChoices,
     ExportChoicesAsk,
+    ExternalPositions,
     FaultReplay,
     GloveModeChange,
     GloveSide,
@@ -152,6 +163,7 @@ from .models import (
     LiveStatus,
     LoggedMessages,
     LogLine,
+    MotionLimits,
     MotorDetails,
     NetworkStatus,
     PageCrash,
@@ -161,6 +173,7 @@ from .models import (
     PlacementChange,
     PolicyState,
     PortChange,
+    Preferences,
     PresetShape,
     Project,
     ProjectCreate,
@@ -187,6 +200,7 @@ from .models import (
     SimPicked,
     SoftwareStatus,
     SoftwareUpdate,
+    SpeedLimitsChange,
     StreamTopic,
     SystemInfo,
     TunedArm,
@@ -194,7 +208,9 @@ from .models import (
     TuningProfilePatch,
     TuningProfiles,
     TuningProfileView,
+    UploadedEndEffector,
     UrdfJoint,
+    UsbControllerRecovery,
     Viewer,
     WebPort,
     WorkcellVersion,
@@ -206,7 +222,7 @@ from .models import (
 from .port import saved_port
 from .recorder import Recording
 from .robot import CONTROLLERS, Guards, Robot, held_controllers, load_workcell, merge_patch
-from .sdk_schemas import ControllerSettings, ForceFeedback, Workcell
+from .sdk_schemas import ControllerSettings, ForceFeedback, RobotConfig, StatedGripper, Workcell
 from .shares import Shares
 from .sim import offered_scenes
 
@@ -258,7 +274,7 @@ _mesh_etags: dict[str, str] = {}
 
 recent_logs = logs.keep()
 hub = stream.Hub()
-cameras = Cameras(workcell=lambda: robot.workcell or load_workcell(), in_sim=lambda: robot.sim)
+cameras = Cameras(hub=hub, workcell=lambda: robot.workcell or load_workcell(), in_sim=lambda: robot.sim)
 recording = Recording(hub=hub, cameras=cameras)
 shares = Shares()
 burn_ins = BurnIns()
@@ -301,6 +317,10 @@ _ANSWERED: tuple[tuple[type[anvil.Error], int, str], ...] = (
 
 # The most a request's body may hold: far over any JSON the API takes, a batch of recorded messages among it.
 MAX_BODY_BYTES = 4 * 2**20
+# The most an upload of files may hold, an end effector's folder: meshes exported from CAD run to hundreds of megabytes,
+# and they come from the robot's own computer or the bench beside it.
+MAX_UPLOAD_BYTES = 2**30
+UPLOAD_ROUTES = {("POST", "/api/v1/workcell/end-effectors")}
 # The most each preference keyed by names a client chooses may hold as JSON, far over what a workcell names, so many
 # small patches cannot grow the preferences every route reads without bound.
 MAX_NAMED_PREFERENCE_BYTES = 64 * 2**10
@@ -377,7 +397,7 @@ def _sample(topics: frozenset[str]) -> tuple[int | None, dict[str, Any]]:
         data["robot"] = robot.status_of(snapshot=snapshot)
     layout = robot.layout
     if "state" in topics and snapshot is not None and layout is not None:
-        data["state"] = stream.state(snapshot=snapshot, num_actuators=layout.num_actuators)
+        data["state"] = stream.state(snapshot=snapshot, layout=layout)
     if "driver" in topics:
         driver = robot.driver
         data["driver"] = None if driver is None else driver.status()
@@ -601,7 +621,14 @@ class _FiniteJsonRoute(APIRoute):
         return handle
 
 
-app = FastAPI(title="anvil", version=service.WEB_VERSION, lifespan=_lifespan)
+# FastAPI's own OpenTelemetry hook is off: nothing here sets it up, and it reaches into opentelemetry-api internals that
+# a release can change under it, failing every request.
+app = FastAPI(
+    title="anvil",
+    version=service.WEB_VERSION,
+    lifespan=_lifespan,
+    telemetry={"tracing": False, "metrics": False, "logs": False},
+)
 # Every refusal and failure has the one body, whatever the status.
 api = APIRouter(
     prefix="/api/v1",
@@ -746,7 +773,8 @@ class _Head:
 
 class _Capped:
     """Refuses a request whose body runs past `MAX_BODY_BYTES` with a 413 as the bytes arrive, before it is read whole:
-    every body the API takes is JSON a person or a program states, and one far bigger is a mistake or an attack."""
+    every body the API takes is JSON a person or a program states, and one far bigger is a mistake or an attack. An
+    upload of files, one of `UPLOAD_ROUTES`, may run to `MAX_UPLOAD_BYTES`."""
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
@@ -755,14 +783,20 @@ class _Capped:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
+        upload = (scope["method"], scope["path"]) in UPLOAD_ROUTES
+        most_bytes = MAX_UPLOAD_BYTES if upload else MAX_BODY_BYTES
         received_bytes = 0
 
         async def capped() -> Message:
             nonlocal received_bytes
             message = await receive()
             received_bytes += len(message.get("body", b""))
-            if received_bytes > MAX_BODY_BYTES:
-                detail = f"the body runs past {MAX_BODY_BYTES // 2**20} MiB; send less at once"
+            if received_bytes > most_bytes:
+                detail = (
+                    f"the upload runs past {most_bytes // 2**30} GiB; simplify its meshes and upload it again"
+                    if upload
+                    else f"the body runs past {most_bytes // 2**20} MiB; send less at once"
+                )
                 raise HTTPException(status_code=HTTPStatus.REQUEST_ENTITY_TOO_LARGE, detail=detail)
             return message
 
@@ -874,9 +908,36 @@ def post_robot() -> RobotStatus:
     enabled.release()
     # A scene chosen since the sim's world was set up takes its place now, while nothing drives it, and the cameras
     # watching the old one follow the robot into the new.
-    if robot.sim and robot.phase == Phase.DOWN and config.SIM_WORLD.follow(robot=load_workcell().robot):
-        cameras.follow()
+    if robot.sim and robot.phase == Phase.DOWN:
+        cameras.follow_world(robot=load_workcell().robot)
     return robot.up()
+
+
+@api.put("/robot/external/commanded", status_code=204)
+def put_robot_external_commanded(body: ExternalPositions) -> None:
+    """Commands the joints of an external gripper, one the customer's own code drives, to positions, as
+    `anvil.control.Runtime.command_external` does: the customer's code reads the command off the `state` topic and
+    drives the gripper there, and in the sim the sim does. It stands until the joint is commanded again. Only while the
+    robot is up; a name that is not one of the robot's external joints, `GET /workcell/urdf/joints`' with `external`
+    set, is refused and nothing is commanded."""
+    _runtime_up().command_external(q=body.q)
+
+
+@api.put("/robot/external/reported", status_code=204)
+def put_robot_external_reported(body: ExternalPositions) -> None:
+    """Tells the stack where the joints of an external gripper stand, as `anvil.control.Runtime.report_external` does:
+    the viewer draws the gripper there and a recording keeps it beside each tick, until the joint is reported again,
+    where the sim does not measure it itself. Only while the robot is up; refused as `PUT /robot/external/commanded`
+    is."""
+    _runtime_up().report_external(q=body.q)
+
+
+def _runtime_up() -> anvil.control.Runtime:
+    """The robot's runtime; refused while the robot is down."""
+    runtime = robot.runtime
+    if runtime is None:
+        raise ApiError(status_code=409, code="no_robot", message=NOT_UP)
+    return runtime
 
 
 @api.put("/robot/sim")
@@ -1052,8 +1113,8 @@ def get_settings(controller: str) -> ControllerSettings:
 def patch_settings(controller: str, patch: Annotated[dict[str, Any], Body()]) -> ControllerSettings:
     """A JSON merge-patch over the controller's settings, taken at once, its gains ramping there over the `gain_slew_s`
     preference. The controller stays on its tuning profile, which the patch is a change to that nothing keeps: the next
-    robot up starts on the profile as saved. Refused for an arm's `guards.limits.position` or `guards.gain_slew_ns`
-    other than the `position_limits` and `gain_slew_s` preferences set: they alone change them."""
+    robot up starts on the profile as saved. Refused for an arm's `guards.limits.position` other than true, since every
+    joint is held to its travel, and for a `guards.gain_slew_ns` other than the `gain_slew_s` preference sets."""
     return robot.configure(controller=controller, patch=patch)
 
 
@@ -1197,7 +1258,7 @@ def post_tuning_shipped_restore() -> TuningProfiles:
 
 @api.post("/tuning/arm-presets")
 def post_arm_preset(body: ArmPresetCreate) -> ArmPresetView:
-    """Saves a preset of the arm gains and speeds `body` gives, else of those the controller runs now, answering it.
+    """Saves a preset of the arm gains `body` gives, else of those the controller runs now, answering it.
     With none given it is refused while the robot is down."""
     if body.tuning is None:
         workcell, settings = _running_workcell(), robot.settings(controller=body.controller)
@@ -1214,7 +1275,7 @@ def post_arm_preset(body: ArmPresetCreate) -> ArmPresetView:
 
 @api.patch("/tuning/arm-presets/{preset_id}")
 def patch_arm_preset(preset_id: int, body: ArmPresetPatch) -> ArmPresetView:
-    """Renames the arm preset, and gives it new gains and speeds, as `body` says, answering it as changed."""
+    """Renames the arm preset, and gives it new gains, as `body` says, answering it as changed."""
     given = None if body.tuning is None else _given(given=body.tuning)
 
     def change(store: config.TuningStore) -> config.ArmPreset:
@@ -1446,12 +1507,9 @@ def put_workcell(wire: Annotated[Workcell, Body()]) -> Workcell:
         # said, not refused: the next Activate stands it again.
         if robot.sim and robot.phase in {Phase.DOWN, Phase.FAILED}:
             try:
-                followed = config.SIM_WORLD.follow(robot=workcell.robot)
+                cameras.follow_world(robot=workcell.robot)
             except anvil.Error as error:
-                followed = False
                 hub.event(kind="fault", message=f"the sim did not stand the saved workcell's robot: {error}")
-            if followed:
-                cameras.follow()
         # The cameras open from the robot's workcell while it is up, closed or not now.
         if robot.workcell is not None:
             robot.workcell.cameras = workcell.cameras
@@ -1588,6 +1646,95 @@ def get_workcell_camera_links() -> list[str]:
     return load_workcell().robot.camera_links()
 
 
+@api.get("/workcell/presets/{name}/camera-links")
+def get_workcell_preset_camera_links(name: str) -> list[str]:
+    """The preset's robot's camera links, as `GET /workcell/camera-links` gives the saved one's."""
+    return _preset(name=name).robot.camera_links()
+
+
+@api.post("/workcell/camera-links")
+def post_workcell_camera_links(wire: Annotated[RobotConfig, Body()]) -> list[str]:
+    """The camera links of the robot `wire` states, as `GET /workcell/camera-links` gives the saved one's: what a camera
+    kept across a change of robot can still ride on."""
+    return anvil.workcell.RobotConfig.from_json(wire=json.dumps(wire)).camera_links()
+
+
+@api.post("/workcell/drawn")
+def post_workcell_drawn(wire: Annotated[RobotConfig, Body()]) -> DrawnRobot:
+    """The robot `wire` states as a page draws one, as `GET /workcell/urdf`, its joints and its tool frame links give
+    the saved one's: for showing a robot, or an end effector on it, before it is saved. Each mesh of an uploaded end
+    effector is named by its absolute path, which `GET /workcell/urdf/files` serves."""
+    robot_config = anvil.workcell.RobotConfig.from_json(wire=json.dumps(wire))
+    return DrawnRobot(
+        urdf=robot_config.composed_urdf(),
+        joints=_urdf_joints(robot_config=robot_config),
+        tcp_links=[arm.tcp_link for arm in robot_config.layout().arms],
+    )
+
+
+@api.get("/workcell/end-effectors/template", response_class=Response, responses=_bytes(media_type="application/zip"))
+def get_workcell_end_effector_template() -> Response:
+    """The Anvil gripper's own folder, zipped, to start an end effector built on it from: its URDF and meshes, and its
+    settings, each explained, as `POST /workcell/end-effectors` takes it back."""
+    headers = {"Content-Disposition": f'attachment; filename="{end_effectors.TEMPLATE_DIR}.zip"'}
+    return Response(content=end_effectors.template(), media_type="application/zip", headers=headers)
+
+
+@api.get("/workcell/end-effectors")
+def get_workcell_end_effectors() -> list[UploadedEndEffector]:
+    """Every end effector of the customer's own uploaded, by the name `POST /workcell/end-effectors` gave it, each as
+    it reads or why its folder no longer does, and whether the saved workcell carries it."""
+    return end_effectors.uploaded(workcell=_saved_workcell())
+
+
+@api.post("/workcell/end-effectors")
+def post_workcell_end_effectors(
+    files: Annotated[list[UploadFile], File()], on_our_motor: bool = False
+) -> UploadedEndEffector:
+    """Keeps the end effector of the customer's own that `files` hold, a folder with any URDF of it and its meshes,
+    each file named by its path in the folder, or one zip of the folder, in `~/.anvil/end-effectors/` under the zip's
+    or the folder's name, `-2`, `-3` and on after one taken, and gives it as it reads. The URDF need not be written
+    for an Anvil arm: what reading it assumed is in the reply. One stating nothing of who drives it is `on_our_motor`,
+    our gripper motor, or driven by the customer's code; where its URDF does not say enough for our motor, `wants` says
+    what `PUT /workcell/end-effectors/{name}/settings` has to settle. The saved workcell is unchanged until `PUT
+    /workcell` puts it on an arm. A 422 says what is wrong with the upload."""
+    uploaded = [(file.filename or "", file.file.read()) for file in files]
+    return end_effectors.install(files=uploaded, on_our_motor=on_our_motor)
+
+
+@api.put("/workcell/end-effectors/{name}/settings")
+def put_workcell_end_effector_settings(name: str, settings: Annotated[StatedGripper, Body()]) -> UploadedEndEffector:
+    """Saves what the URDF of the end effector uploaded as `name` cannot say, where it bolts on, who drives it, how
+    wide it opens, and gives it as it then reads; a field left out is left to what reading the URDF assumes. A 422 for
+    settings the URDF cannot be read with, which change nothing. The saved workcell carries its own copy, unchanged
+    until `PUT /workcell` puts this one on an arm again."""
+    return end_effectors.configure(name=name, settings=settings)
+
+
+@api.get(
+    "/workcell/end-effectors/{name}/download",
+    response_class=Response,
+    responses=_bytes(media_type="application/zip"),
+)
+def get_workcell_end_effector_download(name: str) -> Response:
+    """The folder of the end effector uploaded as `name`, zipped under that name, as `POST /workcell/end-effectors`
+    takes it back: a copy to keep, or to change and upload again."""
+    headers = {"Content-Disposition": f'attachment; filename="{name}.zip"'}
+    return Response(content=end_effectors.archive(name=name), media_type="application/zip", headers=headers)
+
+
+@api.delete("/workcell/end-effectors/{name}", status_code=204)
+def delete_workcell_end_effector(name: str) -> None:
+    """Removes the end effector uploaded as `name`; a 409 for the one the saved workcell carries, whose meshes are in
+    it."""
+    end_effectors.remove(name=name, workcell=_saved_workcell())
+
+
+def _saved_workcell() -> anvil.workcell.WorkcellConfig | None:
+    """The saved workcell, `None` where none is."""
+    return anvil.workcell.WorkcellConfig.load(path=config.WORKCELL_PATH) if config.WORKCELL_PATH.exists() else None
+
+
 @api.get("/workcell/lenses")
 def get_workcell_lenses() -> list[LensFov]:
     """Every lens a camera's `lens` may name, with its field of view."""
@@ -1622,13 +1769,6 @@ def get_workcell_preset_urdf_joints(name: str) -> list[UrdfJoint]:
     """Each moving joint of `GET /workcell/presets/{name}/urdf`, as `GET /workcell/urdf/joints` gives the saved
     one's."""
     return _urdf_joints(robot_config=_preset(name=name).robot)
-
-
-@api.get("/workcell/presets/{name}/camera-links")
-def get_workcell_preset_camera_links(name: str) -> list[str]:
-    """The preset's robot's camera links, as `GET /workcell/camera-links` gives the saved one's: what a camera kept
-    across a change of robot can still ride on."""
-    return _preset(name=name).robot.camera_links()
 
 
 @functools.cache
@@ -1667,6 +1807,27 @@ def patch_workcell_placement(change: PlacementChange) -> Placement:
         workcell.save(path=config.WORKCELL_PATH)
     hub.event(kind="settings", message="the workcell's placement was saved")
     return placement.placement(workcell=workcell)
+
+
+@api.get("/workcell/limits")
+def get_workcell_limits() -> MotionLimits:
+    """The limits of each arm of the saved workcell's robot: each chain joint's travel, which its description fixes,
+    and how fast its target and the arm's tool frame move, with what the arm ships with beside each."""
+    return motion_limits.limits(workcell=load_workcell())
+
+
+@api.put("/workcell/limits")
+def put_workcell_limits(change: SpeedLimitsChange) -> MotionLimits:
+    """Sets how fast each arm's chain joints and tool frame move, every controller's alike: saved with the workcell,
+    and held from the next Activate. Refused, with nothing saved, while the robot is up, whose controllers hold the arms
+    to the limits it came up with, and for a speed past a joint's top speed. A joint's travel is its description's, and
+    is not set here."""
+    with robot.saving_workcell():
+        _refuse_while_up(doing="changing its speed limits")
+        workcell = motion_limits.limited(workcell=load_workcell(), change=change)
+        workcell.save(path=config.WORKCELL_PATH)
+    hub.event(kind="settings", message="the workcell's speed limits were saved")
+    return motion_limits.limits(workcell=workcell)
 
 
 def _refuse_while_up(doing: str) -> None:
@@ -1775,6 +1936,7 @@ def _urdf_joints(robot_config: anvil.workcell.RobotConfig) -> list[UrdfJoint]:
         UrdfJoint(
             name=urdf_joint.name,
             actuator=urdf_joint.actuator,
+            external=urdf_joint.external,
             scale=urdf_joint.scale,
             offset=urdf_joint.offset,
             arm=None if urdf_joint.actuator is None else motors[urdf_joint.actuator].arm,
@@ -1822,19 +1984,33 @@ def get_workcell_urdf_tcp_links() -> list[str]:
 def get_workcell_urdf_file(filename: str, request: Request) -> Response:
     """A mesh `GET /workcell/urdf` draws, by the filename it gives, its path in the descriptions tree, e.g.
     `arms/openarm/v2/meshes/body_link0_aluminium.obj`: the bytes the SDK carries, so the box needs no description
-    tree. Revalidated by its ETag, since a mesh changes only with an update."""
-    etag = _mesh_etags.get(filename)
-    if etag is not None and request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
-    try:
+    tree. Revalidated by its ETag, since a mesh changes only with an update. An end effector read from a folder names
+    its meshes by their absolute paths: those the saved workcell names and those in an uploaded end effector's folder
+    are served, each read from disk and hashed for its ETag every time, since its folder may be uploaded again."""
+    if filename.startswith("/"):
+        if not end_effectors.holds_mesh(filename=filename) and filename not in load_workcell().robot.mesh_files():
+            message = f"{filename} is no mesh of the saved workcell's, nor of an uploaded end effector's"
+            raise ApiError(status_code=404, code="not_found", message=message)
         mesh = anvil.recorder.mesh(filename=filename)
-    except ValueError as error:
-        raise ApiError(status_code=404, code="not_found", message=str(error)) from error
-    etag = _mesh_etags.setdefault(filename, f'"{hashlib.blake2b(mesh, digest_size=16).hexdigest()}"')
+        etag = _etag(mesh=mesh)
+    else:
+        etag = _mesh_etags.get(filename)
+        if etag is not None and request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+        try:
+            mesh = anvil.recorder.mesh(filename=filename)
+        except ValueError as error:
+            raise ApiError(status_code=404, code="not_found", message=str(error)) from error
+        etag = _mesh_etags.setdefault(filename, _etag(mesh=mesh))
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
     return Response(content=mesh, media_type="application/octet-stream", headers=headers)
+
+
+def _etag(mesh: bytes) -> str:
+    """A mesh's ETag: a hash of its bytes."""
+    return f'"{hashlib.blake2b(mesh, digest_size=16).hexdigest()}"'
 
 
 @api.get("/drivers")
@@ -2249,6 +2425,61 @@ def patch_protection(patch: Annotated[dict[str, Any], Body()]) -> ProtectionView
     return get_protection()
 
 
+@api.get("/activation-guard")
+def get_activation_guard() -> ActivationGuardView:
+    """Whether each Activate is watched for a joint moving on its own as the drives take the arms up, how far one may
+    and for how long, and what the SDK ships. What it caught is the robot's `error`, which a trip fails it with."""
+    setting = config.load_preferences().activation_guard
+    held = anvil.control.ActivationGuard(max_deg=setting.max_deg, window_s=setting.window_s)
+    shipped = anvil.control.ActivationGuard()
+    return ActivationGuardView.model_validate(
+        {
+            "on": setting.on,
+            "guard": {"max_deg": held.max_deg, "window_s": held.window_s},
+            "shipped": {"max_deg": shipped.max_deg, "window_s": shipped.window_s},
+        }
+    )
+
+
+@api.patch("/activation-guard")
+def patch_activation_guard(patch: Annotated[dict[str, Any], Body()]) -> ActivationGuardView:
+    """A JSON merge-patch over `on`, `max_deg` and `window_s`, kept for the next Activate; a field set to `null` goes
+    back to the shipped one. A guard the SDK would refuse is refused here, before it is kept."""
+
+    def change(preferences: config.Preferences) -> config.Preferences:
+        current = preferences.activation_guard.model_dump(exclude_defaults=True)
+        setting = config.ActivationGuardSetting.model_validate(merge_patch(target=current, patch=patch))
+        anvil.control.ActivationGuard(max_deg=setting.max_deg, window_s=setting.window_s).validate()
+        return preferences.model_copy(update={"activation_guard": setting})
+
+    config.update_preferences(change=change)
+    hub.event(kind="settings", message="the activation guard was changed; it takes effect at the next Activate")
+    return get_activation_guard()
+
+
+@api.get("/compression")
+def get_compression() -> CompressionView:
+    """The settings every compression runs at, a Compress's and auto-compress's alike, and the SDK's defaults."""
+    chosen = json.loads(compression.settings().to_json())
+    return CompressionView.model_validate({"settings": chosen, "defaults": compression.defaults()})
+
+
+@api.patch("/compression")
+def patch_compression(patch: Annotated[dict[str, Any], Body()]) -> CompressionView:
+    """A JSON merge-patch over the settings `GET /compression` gives, kept for every compression started next; a field
+    set to `null` goes back to the SDK's default. `{"crf": 18, "keyframe_interval_s": 0.5}` keeps more detail and seeks
+    faster, in a larger file. One under way finishes at the settings it started with."""
+
+    def change(preferences: config.Preferences) -> config.Preferences:
+        wire = json.dumps(merge_patch(target=get_compression().settings, patch=patch))
+        settings = anvil.recorder.CompressSettings.from_json(wire=wire, strict=True)
+        return compression.kept(preferences=preferences, settings=settings)
+
+    config.update_preferences(change=change)
+    hub.event(kind="settings", message="the compression settings were changed")
+    return get_compression()
+
+
 @api.get("/engagement")
 def get_engagement() -> Engagement:
     """Whether the followers mirror their leaders while the leader_follower controller is active; refused for a robot
@@ -2307,18 +2538,20 @@ def _quest_driver() -> quest.Quest | None:
     return driver if isinstance(driver, quest.Quest) else None
 
 
-@api.get("/preferences")
+@api.get("/preferences", response_model=Preferences)
 def get_preferences() -> config.Preferences:
     return config.load_preferences()
 
 
-@api.patch("/preferences")
+@api.patch("/preferences", response_model=Preferences)
 def patch_preferences(patch: Annotated[dict[str, Any], Body()], request: Request) -> config.Preferences:
     """A JSON merge-patch over the preferences, so a page changing one leaves the rest as another page set them."""
+    # What `GET /preferences` answers patches back whole: `position_limits` is always true and never saved.
+    stated = {key: value for key, value in patch.items() if (key, value) != ("position_limits", True)}
     return _set_preferences(
         change=lambda current: _checked(
             preferences=config.Preferences.model_validate(
-                merge_patch(target=current.model_dump(mode="json"), patch=patch)
+                merge_patch(target=current.model_dump(mode="json"), patch=stated)
             ),
             current=current,
             on_the_box=_on_the_box(request),
@@ -2334,13 +2567,8 @@ def _set_preferences(change: Callable[[config.Preferences], config.Preferences])
     # A scene chosen while the robot is down in the sim stands it there at once, as a lift height saved then does, and
     # what watches the world follows it into the new one.
     changed = preferences.sim_scene != before.sim_scene and robot.phase in {Phase.DOWN, Phase.FAILED}
-    if (
-        changed
-        and robot.sim
-        and config.WORKCELL_PATH.is_file()
-        and config.SIM_WORLD.follow(robot=load_workcell().robot)
-    ):
-        cameras.follow()
+    if changed and robot.sim and config.WORKCELL_PATH.is_file():
+        cameras.follow_world(robot=load_workcell().robot)
     for step in preferences.setup_guide.completed:
         if step not in completed:
             track(event="Setup Guide Step Completed", properties={"step": step})
@@ -2377,13 +2605,13 @@ def _refuse_unknown_scene(chosen: str | None, current: str | None) -> None:
 def _checked(preferences: config.Preferences, current: config.Preferences, on_the_box: bool) -> config.Preferences:
     """`preferences`, refused naming the drivers when it offers one there is not, but the one saved already, which a
     release that dropped it keeps; when it changes the tuning profiles or the annotation presets, which their own routes
-    keep numbered, the Quest's or the keyboard's configuration, the force feedback or the motor protection, which their
-    own routes check, or the sim chosen, which `PUT /robot/sim` switches; when it moves the episodes, the LeRobot
-    exports or the projects anywhere but a directory on the box it can read and write, or into one another, or moves
-    one a recording or an export is using, or pins a session there is not; when it moves the live view onto a port the
-    web app or the headset's teleop takes; when it grows a preference keyed by names past `MAX_NAMED_PREFERENCE_BYTES`;
-    when a page off the box would change who sees the cameras, which would leave keeping them to the box's screen
-    meaning nothing."""
+    keep numbered, the Quest's or the keyboard's configuration, the force feedback, the motor protection or the
+    compression settings, which their own routes check, or the sim chosen, which `PUT /robot/sim` switches; when it
+    moves the episodes, the LeRobot exports or the projects anywhere but a directory on the box it can read and write,
+    or into one another, or moves one a recording or an export is using, or pins a session there is not; when it moves
+    the live view onto a port the web app or the headset's teleop takes; when it grows a preference keyed by names past
+    `MAX_NAMED_PREFERENCE_BYTES`; when a page off the box would change who sees the cameras, which would leave keeping
+    them to the box's screen meaning nothing."""
     if preferences.driver not in {None, current.driver, *DRIVERS}:
         message = f"no {preferences.driver} driver; the drivers are {', '.join(DRIVERS)}"
         raise ApiError(status_code=422, code="refused", message=message)
@@ -2395,6 +2623,8 @@ def _checked(preferences: config.Preferences, current: config.Preferences, on_th
         ("keyboard_config", "/keyboard/config"): (preferences.keyboard_config, current.keyboard_config),
         ("force_feedback", "/force-feedback"): (preferences.force_feedback, current.force_feedback),
         ("motor_protection", "/protection"): (preferences.motor_protection, current.motor_protection),
+        ("activation_guard", "/activation-guard"): (preferences.activation_guard, current.activation_guard),
+        ("compression", "/compression"): (preferences.compression, current.compression),
     }
     if changed := [f"{field} is changed through {route}" for (field, route), (new, was) in owned.items() if new != was]:
         message = f"{'; '.join(changed)}, not here"
@@ -2544,6 +2774,28 @@ def get_camera_device_frame(device: str, request: Request) -> Response:
     _refuse_without_cameras()
     _refuse_cameras(request)
     return Response(content=cameras.device_frame(device=device), media_type="image/jpeg")
+
+
+@api.post("/cameras/devices/relink")
+def post_camera_relink(body: CameraDevice) -> Relink:
+    """Restarts the camera at `device` until it is at USB 3, if it is a RealSense D405 that came up at USB 2, which it
+    stays at until restarted or plugged in again, closing it here while it restarts; any other camera is left as it is.
+    `anvil.camera.relink` in a script. Every camera found at USB 2 so is restarted once before it opens anyway."""
+    _refuse_without_cameras()
+    return cameras.relink(device=body.device)
+
+
+@api.post("/cameras/usb-controller/recover")
+def post_camera_usb_controller_recover(body: UsbControllerRecovery) -> list[CameraStatus]:
+    """Brings back, without a restart, the USB controller behind the camera at `device` that stopped responding, as one
+    can when a camera on it disconnects while streaming, then opens the cameras again: every camera as it is after.
+    `anvil.camera.recover_usb_controller` in a script, `sudo anvil-usb-controller-rebind <pci address>` in a terminal.
+    On a computer `anvil-web setup` set up it takes no password, and is done before the cameras open anyway; on any
+    other it is refused as `password_required` until given the password of the user the web app runs as, for sudo. A
+    controller that answers is left as it is."""
+    _refuse_without_cameras()
+    cameras.recover_usb_controller(device=body.device, password=body.password)
+    return cameras.status()
 
 
 @api.get("/cameras/devices/controls")
@@ -3033,7 +3285,7 @@ def _start_recording(body: RecordingStart) -> None:
         name=body.name,
         task=body.task,
         operator=body.operator,
-        drivers=robot.drivers_fields(),
+        drivers=robot.drivers_fields,
         readiness=robot.readiness,
     )
 
@@ -3149,6 +3401,14 @@ def post_hardware_probe() -> HardwareReport:
         _refuse_without_hardware()
         enabled.release()
     return hardware.report(robot=robot, configure_buses=True)
+
+
+@api.get("/hardware/can")
+def get_hardware_can() -> list[CanLink]:
+    """Every CAN interface the box has, as the kernel has it, with the robot up or down: whether each is up, its
+    controller's state and its counters, and the arm the robot drives on it while up. Reads only: nothing is probed or
+    configured, and a host without CAN interfaces has none."""
+    return hardware.can_links(robot=robot)
 
 
 @api.put("/hardware/enabled", status_code=204)
@@ -3287,8 +3547,9 @@ def get_system_software_beta() -> BetaRelease:
 def post_system_software_update(body: SoftwareUpdate | None = None) -> SoftwareStatus:
     """Installs the newest release, the newest beta where `betas` asks, and restarts the backend into it, which drops
     this page's connection for a few seconds. Refused while the robot is up, a recording runs or an arm is zeroing,
-    since the restart would drop them, and none of them starts while it installs; where the web app is a service,
-    refused without the password of the user it runs as."""
+    since the restart would drop them, and none of them starts while it installs. Where the web app is a service the
+    update runs as root: without a password where `anvil-web setup` wrote the rule for it, and refused as
+    `password_required` without the password of the user it runs as anywhere else."""
     status = releases.status()
     if status.updating:
         raise ApiError(status_code=409, code="updating", message="an update is already running")
@@ -3340,7 +3601,7 @@ def put_system_port(body: PortChange) -> WebPort:
     if body.port == headset:
         message = f"port {headset} is where the headset's teleop connects; pick another"
         raise ApiError(status_code=422, code="refused", message=message)
-    if body.port != config.PORT and not service.free(port=body.port):
+    if body.port != config.PORT and not service.free(host=config.HOST, port=body.port):
         message = f"something on the robot's computer already listens on port {body.port}; pick another"
         raise ApiError(status_code=422, code="refused", message=message)
     config.update_preferences(change=lambda current: current.model_copy(update={"port": body.port}))
@@ -3389,6 +3650,27 @@ def post_system_setup(what: Literal["quest", "ffmpeg"], body: HostSetupRequest |
     return status
 
 
+@api.post("/system/can-card/recover")
+def post_system_can_card_recover(body: CanCardRecovery) -> CanCard | None:
+    """Brings back the PCIe CAN card that cutting the arms' power knocks off the bus, through sudo, given the password
+    of the user the web app runs as: the card removed, the machine suspended to RAM for about ten seconds, which cuts
+    its power, then found again and its channels named. Only while the robot is down; everything on the machine, the
+    page's connection among it, stops while it sleeps."""
+    if network.can_card() is None:
+        raise ApiError(status_code=409, code="no_can_card", message="the robot's computer has no PCIe CAN card")
+    with robot.held_down(doing="the CAN card is being recovered"):
+        try:
+            host.recover_can_card(password=body.password)
+        except ApiError as refused:
+            if refused.body.code == ErrorCode.COMMAND_FAILED:
+                logger.warning("%s", refused.body.message)
+            raise
+    card = network.can_card()
+    said = "it is gone from the PCIe bus" if card is None else (card.lost or f"it answers at {card.address}")
+    logger.info("power-cycled the CAN card by a suspend to RAM: %s", said)
+    return card
+
+
 @api.get("/system/remote-support")
 def get_system_remote_support() -> RemoteSupport:
     return software.remote_support()
@@ -3422,8 +3704,8 @@ def post_telemetry_event(body: PageEvent, request: Request) -> None:
 def post_telemetry_error(body: PageCrash) -> None:
     """Records an error the page caught in its own code, sent on with the backend's own: nothing with telemetry
     switched off."""
-    exception = body.exception
     report(
+        # The oldest first, the one caught last, as Sentry chains them.
         exceptions=[
             {
                 "type": exception.type,
@@ -3431,6 +3713,7 @@ def post_telemetry_error(body: PageCrash) -> None:
                 "value": exception.value,
                 "frames": [{**frame.model_dump(), "module": None} for frame in exception.frames],
             }
+            for exception in [*reversed(body.causes), body.exception]
         ],
         mechanism=body.mechanism,
         handled=False,

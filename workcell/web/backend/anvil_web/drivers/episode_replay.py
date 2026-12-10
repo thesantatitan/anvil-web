@@ -24,6 +24,7 @@ from anvil_web import config, recorder
 from anvil_web.headset import Headset
 from anvil_web.models import LAX, ApiError, ReplayCheck, RequestBody, RobotStatus
 from anvil_web.recorder import Recording
+from anvil_web.stream import Hub
 
 NAME = "episode_replay"
 TITLE = "Episode replay"
@@ -264,5 +265,6 @@ def attach(  # noqa: PLR0913, PLR0917  every driver is attached with the same pa
     requests: queue.SimpleQueue,  # noqa: ARG001  nothing here asks the backend for anything
     headset: Headset,  # noqa: ARG001  nothing here drives the headset
     recording: Recording,
+    hub: Hub,  # noqa: ARG001  nothing here has more to say than the loop does
 ) -> EpisodeReplay:
     return EpisodeReplay(runtime=runtime, robot_config=robot_config, options=options, recording=recording)

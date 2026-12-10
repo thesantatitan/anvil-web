@@ -132,5 +132,10 @@ def test_the_buttons_pin_annotations_as_it_records_then_stop_it_as_marked_or_rel
             break
         time.sleep(POLL_S)
     assert said == expected
+    annotate = f"annotate:{preset['id']}"
+    pressed = ["record_start", annotate, "mark_success", "mark_failure", "toggle_motion_frame"]
+    assert [event["fields"]["action"] for event in events if event["kind"] == "button"] == [annotate, *pressed], (
+        "every press published, whoever does what it asks"
+    )
     refused = [event["message"] for event in events if event["kind"] == "refused"]
     assert refused == ["nothing is being recorded; an annotation is pinned into an episode as it records"]

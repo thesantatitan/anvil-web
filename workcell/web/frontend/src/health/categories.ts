@@ -1,3 +1,4 @@
+import { USB2_FALLBACK_TEXT } from '@/api/cameras'
 import { errorText, type Schemas } from '@/api/client'
 import { statusAdvice, statusLabel } from '@/api/motors'
 import { PHASE_LABELS } from '@/api/phases'
@@ -63,8 +64,8 @@ export interface HealthInput {
 // A drive reporting a temperature fault is red whatever these say.
 const HOT_C = 90
 // Link states the kernel reports for a CAN controller: warning is still sending; the rest have stopped or will.
-const LINK_WARN = new Set(['ERROR-WARNING'])
-const LINK_BAD = new Set(['ERROR-PASSIVE', 'BUS-OFF', 'STOPPED'])
+export const LINK_WARN = new Set(['ERROR-WARNING'])
+export const LINK_BAD = new Set(['ERROR-PASSIVE', 'BUS-OFF', 'STOPPED'])
 
 // Up to this many subjects of one problem are named in its detail; past it, the rest are counted.
 const NAMED = 6
@@ -181,15 +182,6 @@ function control({ glance, disconnected }: HealthInput): Category {
       surface: 'notice',
     })
   }
-  if (robot?.position_limits === false) {
-    problems.push({
-      key: 'control:joint-limits-off',
-      tone: 'warn',
-      text: 'Joint limits are off',
-      detail: 'Nothing stops a command driving a joint past its travel.',
-      surface: 'notice',
-    })
-  }
   const despite = robot?.started_despite ?? []
   if (despite.length > 0) {
     problems.push({
@@ -227,6 +219,14 @@ export const WINDOW_TEXT: Record<Schemas['HealthWindow'], string> = {
   '60s': 'over the last 60 s',
 }
 
+/** How many frames got through, as a share over the window it is counted in, or why there is none yet: counted per
+ * episode only while one records. */
+export function pctText(shares: Glance['shares'], pct: number | null | undefined): string {
+  const window = shares?.window ?? 'episode'
+  if (pct !== null && pct !== undefined) return `${pct.toFixed(1)}% ${WINDOW_TEXT[window].replace(/^in /, '')}`
+  return window === 'episode' ? 'Shown while recording' : 'Not measured yet'
+}
+
 /** More than `lostPct` of frames lost over the window the shares are counted over, as the `key` names it. */
 function lossy(
   { glance, lostPct }: HealthInput,
@@ -248,19 +248,26 @@ function lossy(
   ]
 }
 
+/** The key of the CAN card off the PCIe bus, whose banner offers Recover. */
+export const CARD_LOST = 'can:card'
+/** What the page tells an operator of the card off the bus; the backend's own account, the card's address and how it
+ * was found lost, stays in the API and the diagnostics for support. */
+export const CARD_LOST_TEXT = 'CAN communication lost'
+export const CARD_LOST_DETAIL =
+  'This is normal and can occasionally happen due to interactions between the system’s electronic components. The arms can’t be reached until it’s back. Recover fixes it: it stops any recording, and briefly puts the computer to sleep and wakes it.'
+
 function can(input: HealthInput): Category {
   const { glance, canDrops, canDropsRising } = input
   // The sim has no CAN: no interfaces, and what a busy host does to the sim's answers is no robot's to show.
   const sim = glance.robot?.sim === true
   const links = sim ? [] : (glance.hardware.report?.links ?? [])
-  // In the backend's words, which say the card, the sign and the reboot that brings it back.
   const cardLost: Problem[] = glance.canCard?.lost
     ? [
         {
-          key: 'can:card',
+          key: CARD_LOST,
           tone: 'bad',
-          text: 'The CAN card is off the bus',
-          detail: glance.canCard.lost,
+          text: CARD_LOST_TEXT,
+          detail: CARD_LOST_DETAIL,
           surface: 'banner',
         },
       ]
@@ -270,7 +277,7 @@ function can(input: HealthInput): Category {
     ...(sim ? [] : lossy(input, 'can:lossy', 'bad', glance.shares?.can_good_pct, "the drives' CAN frames")),
   ]
   if (!live(glance)) {
-    const value = cardLost.length > 0 ? 'Card lost' : '—'
+    const value = cardLost.length > 0 ? 'Lost' : '—'
     return { id: 'can', label: 'CAN', value, tone: worst(lost, 'neutral'), problems: lost }
   }
   const problems: Problem[] = [...lost]
@@ -357,7 +364,7 @@ function can(input: HealthInput): Category {
     label: 'CAN',
     value:
       cardLost.length > 0
-        ? 'Card lost'
+        ? 'Lost'
         : lostLink
           ? 'Adapter lost'
           : (offLink?.state ?? (canDrops ? `${canDrops} drops` : 'OK')),
@@ -443,7 +450,7 @@ function motors({ glance }: HealthInput): Category {
 // What the Quest's card says, in a word or two, of each headset check that failed, by the check's name as the SDK
 // reports it; one not named here reads `Not ready`, and its details say the rest.
 const QUEST_SHORT: Record<string, string> = {
-  'Quest USB connected': 'Unplugged',
+  'Quest USB connected': 'Off or unplugged',
   'ADB connected': 'Not authorized',
   'Quest device type': 'Not a Quest',
   'Teleop app installed': 'App missing',
@@ -456,7 +463,7 @@ const QUEST_SHORT: Record<string, string> = {
  * The Quest's tile, for a workcell the headset drives; `null` for one leader arms, a remote program or the keyboard
  * drive. Everything about the headset is said here and nowhere else: its value names what is off in a word or two, and
  * its details say the rest. The headset is judged as soon as it drives, attached or not: unlike the drives, it answers
- * with the robot down. Amber for what a hand on the headset mends at once, asleep or unplugged; red for what takes
+ * with the robot down. Amber for what a hand on the headset mends at once, asleep, off or unplugged; red for what takes
  * longer, a battery run low or a driver that stopped.
  */
 function quest({ glance }: HealthInput): Category | null {
@@ -582,14 +589,23 @@ function cameras(input: HealthInput): Category {
   if (open.length === 0) return { id: 'cameras', label: 'Cameras', value: 'Closed', tone: 'neutral', problems: [] }
   // A camera out records nothing, said in red; one short of its rate or dropping frames still records, said in amber.
   // The backend retries one that is out, which closes and opens it, so it is one problem whichever way it is out.
+  // One being opened, new, changed or following the sim into another world, has neither delivered nor failed yet.
   const out: { name: string; error: string }[] = []
   const slow: { name: string; text: string }[] = []
+  // One out says why itself, the link among it where that is why.
+  const usb2: string[] = []
+  let opening = 0
   for (const camera of wanted) {
     const status = open.find((candidate) => candidate.name === camera.name)
-    if (status === undefined || status.error !== null) {
+    if (status?.opening === true) {
+      opening += 1
+    } else if (status === undefined || status.error !== null) {
       out.push({ name: camera.name, error: status?.error ?? 'Not open' })
     } else if (camerasOf([status])?.slow) {
       slow.push({ name: camera.name, text: `${Math.round(status.achieved_fps ?? 0)} of ${status.fps} fps` })
+    }
+    if (status !== undefined && !status.opening && status.error === null && status.usb_link === 'usb2_fallback') {
+      usb2.push(camera.name)
     }
   }
   const cameraCount = (count: number) => (count === wanted.length ? every(count, 'cameras') : `${count} cameras`)
@@ -616,6 +632,17 @@ function cameras(input: HealthInput): Category {
       )
     )
   }
+  if (usb2.length > 0) {
+    problems.push(
+      together(
+        { key: 'cameras:usb2', tone: 'warn', surface: 'notice' },
+        usb2,
+        (one) => `${one} came up at USB 2, not USB 3`,
+        (count) => `${cameraCount(count)} came up at USB 2, not USB 3`,
+        usb2.length === 1 ? USB2_FALLBACK_TEXT : `${named(usb2)}. ${USB2_FALLBACK_TEXT}`
+      )
+    )
+  }
   // One short of its rate is dropping them too, and said already.
   const dropping = camerasDropping.filter(
     (name) => ![...out, ...slow].some((camera) => camera.name === name) && wanted.some((camera) => camera.name === name)
@@ -631,11 +658,14 @@ function cameras(input: HealthInput): Category {
     )
   }
   problems.push(...lossy(input, 'cameras:lossy', 'warn', glance.shares?.frames_good_pct, "a camera's frames"))
+  const delivering = wanted.filter((camera) =>
+    open.some((status) => status.name === camera.name && status.error === null && !status.opening)
+  ).length
   return {
     id: 'cameras',
     label: 'Cameras',
-    value: `${wanted.filter((camera) => open.some((status) => status.name === camera.name && status.error === null)).length}/${wanted.length}`,
-    tone: worst(problems, 'good'),
+    value: opening > 0 && out.length === 0 ? 'Opening…' : `${delivering}/${wanted.length}`,
+    tone: worst(problems, opening > 0 ? 'neutral' : 'good'),
     problems,
   }
 }

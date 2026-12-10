@@ -6,10 +6,13 @@ controller sends, not the arm the drives measure. Most of what they do not catch
 
 ## Speed limits
 
-Each controller moves each arm's chain targets no faster than the arm's tuning for that controller allows: a top
-speed per joint and one for the tool frame. They come from the arm's description, and no joint's target ever moves
-faster than the top speed the description states for the joint itself. A running controller is retuned through
-[`ArmTuning.speed`][anvil.control.ArmTuning.speed] and its `configure`.
+Every controller moves each arm's chain targets no faster than the arm's
+[`ArmSpeedLimits`][anvil.workcell.ArmSpeedLimits] allow: a speed per joint and one for the tool frame. They are part
+of the arm's description, held whatever drives the arm, and no tuning moves them; set them before the robot is built,
+on [`ArmDescription.speed_limits`][anvil.workcell.ArmDescription.speed_limits]. A controller can slow an arm further
+with its own speeds, from its section of the arm's tuning or through
+[`ArmTuning.speed`][anvil.control.ArmTuning.speed] and its `configure` while it runs, but never past the arm's. No
+joint's target ever moves faster than the top speed the description states for the joint itself.
 
 Every tick, a step of the targets that would outrun a limit is cut short, every joint's share of it by the same
 factor, so the arm keeps the path it was asked along and only takes longer over it. A velocity target that would

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type ComponentProps,
+} from 'react'
 
 import { cameraStream, type Frame } from '@/api/cameras'
 import { call, client } from '@/api/client'
@@ -10,10 +19,12 @@ import { Loading } from '@/components/Loading'
 
 import type { FrustumCamera } from './cameraFrustums'
 import type { Tone } from './clearance'
+import { NO_FRAMES } from './frames'
 import type { DrawnBox, EditMode, KeepOutBox } from './keepOutScene'
 import { PlacementScene, type PlaceMode } from './placementScene'
 import type { ReachEnvelope } from './reachCloud'
 import type { ArmLabel, SceneView } from './scene'
+import { SceneBoundary } from './SceneBoundary'
 import { sharesOf, actuatorLimitsOf, type Tint } from './tint'
 import { useViewFrames } from './useViewFrames'
 
@@ -32,6 +43,8 @@ const FRUSTUM_IMAGE_RATE_HZ = 5
 // A frustum's image is decoded no wider than this, pixels: it is drawn a few centimeters across.
 const FRUSTUM_IMAGE_WIDTH_PX = 320
 
+const BOX = 'relative size-full overflow-hidden'
+
 /**
  * The robot drawn from its URDF, posed by `state` and tinted by each actuator's health; a tap on a joint selects its
  * actuator. Each of `overlays` switched on draws off the same `state`: the links tinted by how near each motor stands
@@ -45,7 +58,15 @@ const FRUSTUM_IMAGE_WIDTH_PX = 320
  * link, its live image on the far plane, or why there is none. The meshes are fetched once per mount and revalidated
  * by the browser.
  */
-export default function RobotScene({
+export default function RobotScene(props: ComponentProps<typeof RobotSceneDrawn>) {
+  return (
+    <SceneBoundary className={BOX}>
+      <RobotSceneDrawn {...props} />
+    </SceneBoundary>
+  )
+}
+
+function RobotSceneDrawn({
   urdf,
   joints,
   labels,
@@ -62,6 +83,7 @@ export default function RobotScene({
   cameras,
   collisions,
   frames: withFrames = false,
+  focus,
 }: {
   urdf: string
   joints: UrdfJoint[]
@@ -91,6 +113,9 @@ export default function RobotScene({
   collisions?: NearCollision[]
   /** Whether it draws the coordinate frames the preferences choose: the robot view's alone, not a smaller view's. */
   frames?: boolean
+  /** A part to look at close up in place of the whole robot, the link it hangs from, and the links whose frames to
+   * draw with it: for a view of an end effector. */
+  focus?: { link: string; frames: string[] }
 }) {
   const selectedBox = editing?.selectedBox ?? null
   const mode = editing?.mode ?? 'translate'
@@ -127,9 +152,10 @@ export default function RobotScene({
     editing,
     placing,
     cameras,
+    focus,
   })
   useLayoutEffect(() => {
-    latest.current = { state, health, selected, onSelect, keepOut, selectedBox, mode, editing, placing, cameras }
+    latest.current = { state, health, selected, onSelect, keepOut, selectedBox, mode, editing, placing, cameras, focus }
   })
 
   useEffect(() => {
@@ -146,16 +172,20 @@ export default function RobotScene({
     const robot = joints.map((joint) => joint.name).join(' ')
     if (view.current?.robot === robot && view.current.view) built.keepView(view.current.view)
     if (withFrames) built.showFrames(frames.current.frames, frames.current.tools)
+    const { focus: focused } = latest.current
+    if (focused) built.showFrames({ ...NO_FRAMES, preset: 'custom', custom: focused.frames }, NO_TOOLS)
     const shown = latest.current
     built.showKeepOut(shown.keepOut.boxes, shown.keepOut.tones, shown.selectedBox, shown.mode)
+    const kept = view.current?.robot === robot && view.current.view !== null
     built.load(urdf, joints, labels, () => {
       setLoading(false)
       built.tint(latest.current.health, latest.current.selected)
+      if (focused && !kept) built.frameLink(focused.link)
     })
     built.showCameras(latest.current.cameras)
     const placed = latest.current.placing
     if (placed) built.showMounts(placed.mounts, placed.selected, placed.mode)
-    if (latest.current.state) built.pose(latest.current.state.q)
+    if (latest.current.state) built.pose(latest.current.state.q, latest.current.state.external_q)
     return () => {
       view.current = { robot, view: built.view() }
       built.dispose()
@@ -188,7 +218,7 @@ export default function RobotScene({
   useEffect(() => {
     const built = scene.current
     if (built === null) return
-    if (state) built.pose(state.q)
+    if (state) built.pose(state.q, state.external_q)
     built.showShares(state ? sharesOf(tint, state, limits) : null)
     if (clampFlash && state) {
       const since = state.clamped_since_activation
@@ -231,7 +261,7 @@ export default function RobotScene({
   }
 
   return (
-    <div ref={container} className="relative size-full overflow-hidden">
+    <div ref={container} className={BOX}>
       {!loading &&
         cameras.map((camera) => (
           <CameraFeed key={camera.name} scene={scene} camera={camera.name} onUnseen={onUnseen} />

@@ -36,6 +36,18 @@ interface Drag {
   over: string | null
 }
 
+/** Whether `link`'s arm is the one to offer first on `port`: the survey expects it could be there and nothing has
+ * placed it on another port yet. The others are still there for someone to pick over it. */
+function expected(link: ArmLink, port: string): boolean {
+  const settled = link.link !== null && link.link !== port && link.placedBy !== 'guess'
+  return !settled && (link.couldBeOn?.includes(port) ?? true)
+}
+
+/** Whether the survey says any arm of `links` could be on `port`: none could be on a leader's, under the Quest. */
+function anyCouldBeOn(links: ArmLink[], port: string): boolean {
+  return links.some((link) => link.couldBeOn?.includes(port) ?? true)
+}
+
 /** The interface whose row is under a point of the page. */
 function portAt(x: number, y: number): string | null {
   return document.elementFromPoint(x, y)?.closest('[data-port]')?.getAttribute('data-port') ?? null
@@ -75,10 +87,11 @@ function statusOf(
 
 /**
  * Which arm is on which CAN interface, as one setup step in a box of its own: folded to a line where the survey matched
- * every arm, open where it wants someone. Open, every interface the machine has is a row: its name, the motors that
+ * every arm, open where it wants someone and while an interface is lit. Open, every interface the machine has is a row: its name, the motors that
  * answered on it and the arm they make, wired to the arm it carries, which someone changes by dragging the arm to
  * another row or picking one from its menu, whichever arm was there swapping over. An interface can be lit up, its
- * motors enabled limp and green against the others' red, and the arm that glows picked on its row: the way to the
+ * motors enabled limp and green against the others' red, and the arm that glows picked on its row, or none of them
+ * where more interfaces carry motors than the robot has arms, as with a pair's leaders under the Quest: the way to the
  * matching for someone who cannot tell the interfaces apart, not the matching itself. While the interfaces are read
  * again it stays as the last survey found it, greyed, the line by Scan again saying so.
  */
@@ -89,10 +102,10 @@ export function ArmMap({
   lives,
   checking,
   reading,
-  said,
   lit,
   onLit,
   onAssign,
+  onRuleOut,
   onConfirm,
   onReread,
 }: {
@@ -104,12 +117,13 @@ export function ArmMap({
   checking: boolean
   /** The interfaces are being read again, which may change every row. */
   reading: boolean
-  /** The arms someone has put on their interfaces. */
-  said: string[]
   lit: string | null
   onLit: (port: string | null) => void
-  /** Puts `arm` on `port`, said by someone, inferring the last arm where it can. */
-  onAssign: (arm: string, port: string) => void
+  /** Puts `arm` on `port`, said by someone, inferring each arm it leaves one port for: returns the port to ask about
+   * next, `null` for none. */
+  onAssign: (arm: string, port: string) => string | null
+  /** Says `port` carries none of the arms, said by someone: returns the port to ask about next, `null` for none. */
+  onRuleOut: (port: string) => string | null
   /** Keeps every guessed arm where it is, said by someone. */
   onConfirm: () => void
   /** Reads the CAN interfaces again, for an arm plugged in or powered since. */
@@ -117,9 +131,10 @@ export function ArmMap({
 }) {
   const ports = hardware.interfaces ?? []
   const status = statusOf(wire, links, ports, lives)
-  // Someone's own folding, which outranks the step's: open while it wants them, folded once done.
+  // Someone's own folding, which outranks the step's: open while it wants them or asks about a lit interface, folded
+  // once done.
   const [folded, setFolded] = useState<boolean | null>(null)
-  const open = folded === null ? !status.done : !folded
+  const open = folded === null ? !status.done || lit !== null : !folded
   const [menu, setMenu] = useState<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   const press = useRef<{ arm: string; x: number; y: number; moved: boolean } | null>(null)
@@ -150,14 +165,21 @@ export function ArmMap({
     calls.current = calls.current.then(() => call(client.DELETE('/api/v1/hardware/enabled'))).catch(setError)
   }
 
-  /** The glowing interface is `arm`'s: put there, and on to the next one nobody has said, while two or more are left. */
-  function glowing(arm: string) {
-    if (lit === null) return
-    onAssign(arm, lit)
-    const saidPorts = new Set([lit, ...links.filter((link) => said.includes(link.arm)).map((link) => link.link)])
-    const next = ports.filter((port) => port.motors.length > 0 && !saidPorts.has(port.interface))
-    if (next.length >= 2) light(next[0]!)
+  /** Lights the interface to ask about next, or none once there is none. */
+  function ask(next: string | null) {
+    const port = ports.find((found) => found.interface === next)
+    if (port) light(port)
     else off()
+  }
+
+  /** The glowing interface is `arm`'s: put there, and on to the next one still to say, if any. */
+  function glowing(arm: string) {
+    if (lit !== null) ask(onAssign(arm, lit))
+  }
+
+  /** The glowing interface is none of the arms': ruled out, and on to the next one still to say, if any. */
+  function glowingIsNone() {
+    if (lit !== null) ask(onRuleOut(lit))
   }
 
   // Leaving with an interface lit lets it go.
@@ -205,6 +227,9 @@ export function ArmMap({
   const unplaced = links.filter((link) => link.link === null)
   const anyMotors = ports.some((port) => port.motors.length > 0)
   const guessed = links.some((link) => link.link !== null && link.placedBy === 'guess')
+  // Where every arm could be on only some of the ports, the drives tell the roles apart and leave only the sides.
+  const armPorts = ports.filter((port) => port.motors.length > 0).length
+  const sidesOnly = links.every((link) => link.couldBeOn !== null && link.couldBeOn.length < armPorts)
 
   return (
     <section
@@ -271,7 +296,8 @@ export function ArmMap({
           {guessed && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-sm bg-warn-bg px-3.5 py-2.5">
               <p className="min-w-0 flex-1 text-sm">
-                Nothing on CAN tells these arms apart, so this match is a guess. Light one up to check, or confirm it.
+                Nothing on CAN tells {sidesOnly ? 'left from right' : 'these arms apart'}, so this match is a guess.
+                Light one up to check, or confirm it.
               </p>
               <Button variant="dark" size="sm" disabled={lit !== null} onClick={onConfirm}>
                 <Check className="size-4" />
@@ -304,6 +330,7 @@ export function ArmMap({
                   chip={chip}
                   onLight={() => (lit === port.interface ? off() : light(port))}
                   onGlowing={glowing}
+                  onGlowingIsNone={armPorts > links.length ? glowingIsNone : null}
                   onAssign={(arm) => onAssign(arm, port.interface)}
                 />
               )
@@ -387,6 +414,7 @@ function Row({
   chip,
   onLight,
   onGlowing,
+  onGlowingIsNone,
   onAssign,
 }: {
   wire: WorkcellWire
@@ -403,9 +431,14 @@ function Row({
   chip: (arm: string, onTap?: () => void) => object
   onLight: () => void
   onGlowing: (arm: string) => void
+  /** Says the glowing arm is none of the workcell's; `null` where every interface with motors carries one of them. */
+  onGlowingIsNone: (() => void) | null
   onAssign: (arm: string) => void
 }) {
   const glows = lit === port.interface
+  // A port none of this workcell's arms could be on, as a leader's is to the Quest's: faded, though still someone's to
+  // light up or put an arm on.
+  const undriven = !anyCouldBeOn(links, port.interface)
   const dimmed = lit !== null && !glows
   const answered = port.motors.length
   const placed = on === undefined ? null : on.placedBy === null ? PLACED_BY_YOU : PLACED_BY[on.placedBy]
@@ -423,7 +456,7 @@ function Row({
       data-port={port.interface}
       className={cn(
         'grid grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1fr)] items-center transition-opacity',
-        dimmed && 'opacity-40'
+        (dimmed || (undriven && !glows)) && 'opacity-40'
       )}
     >
       <div
@@ -452,6 +485,7 @@ function Row({
                   `${missing > 0 ? `${answered} of ${answered + missing}` : answered} motors`,
                   made,
                   flashed && `flashed ${flashed}`,
+                  undriven && 'not driven',
                 ]
                   .filter(Boolean)
                   .join(' · ')
@@ -506,11 +540,34 @@ function Row({
         <div className="flex min-h-16 flex-col justify-center gap-1.5 rounded-sm border border-ok bg-ok-bg px-3 py-2">
           <span className="text-sm font-semibold text-ok-ink">Which arm turned green?</span>
           <div className="flex flex-wrap gap-1.5">
-            {links.map((link) => (
-              <Button key={link.arm} variant="dark" size="sm" className="h-9" onClick={() => onGlowing(link.arm)}>
-                {armLabel(wire, link.arm)}
+            {links.map((link) => {
+              const likely = expected(link, port.interface)
+              return (
+                <Button
+                  key={link.arm}
+                  variant={likely ? 'dark' : 'quiet'}
+                  size="sm"
+                  className={cn('h-9', !likely && 'font-medium text-muted')}
+                  title={
+                    likely ? undefined : `The survey does not expect ${armLabel(wire, link.arm)} on ${port.interface}`
+                  }
+                  onClick={() => onGlowing(link.arm)}
+                >
+                  {armLabel(wire, link.arm)}
+                </Button>
+              )
+            })}
+            {onGlowingIsNone && (
+              <Button
+                variant="quiet"
+                size="sm"
+                className="h-9 font-medium text-muted"
+                title="The arm that turned green is not one this robot drives"
+                onClick={onGlowingIsNone}
+              >
+                None of these
               </Button>
-            ))}
+            )}
           </div>
         </div>
       ) : (
@@ -550,7 +607,9 @@ function Row({
                     onSelect={() => onAssign(link.arm)}
                     className="flex h-11 cursor-pointer items-center gap-3 rounded-sm px-3 text-[15px] outline-none data-highlighted:bg-surface"
                   >
-                    <span className="flex-1 font-semibold">{armLabel(wire, link.arm)}</span>
+                    <span className={cn('flex-1', expected(link, port.interface) ? 'font-semibold' : 'text-muted')}>
+                      {armLabel(wire, link.arm)}
+                    </span>
                     <span className="font-mono text-xs text-subtle">
                       {link.arm === on?.arm ? '' : (link.link ?? 'not placed')}
                     </span>

@@ -24,7 +24,6 @@ import {
   savedTuning,
   settingsPatch,
   savedWith,
-  topSpeeds,
   tunedArms,
   withArmPreset,
   withCalibration,
@@ -80,7 +79,7 @@ const ROBOTS_OWN = 'The robot’s own, the same under every profile: Save keeps 
 
 const JOINT_GROUPS: {
   label: string
-  columns: { key: 'kp' | 'kd' | 'scale' | 'offset_nm' | 'max_dps' | 'rest_deg'; label: string; unit: string }[]
+  columns: { key: 'kp' | 'kd' | 'scale' | 'offset_nm' | 'rest_deg'; label: string; unit: string }[]
 }[] = [
   {
     label: 'Gains',
@@ -97,10 +96,6 @@ const JOINT_GROUPS: {
     ],
   },
   {
-    label: 'Speed',
-    columns: [{ key: 'max_dps', label: 'Max', unit: '°/s' }],
-  },
-  {
     label: 'IK',
     columns: [{ key: 'rest_deg', label: 'Rest', unit: '°' }],
   },
@@ -115,9 +110,9 @@ type Asking =
   | { what: 'presets' }
 
 /**
- * Gains & speeds: the tuning one controller runs the arms with, and the profiles that hold it. The tables show what
- * the robot runs, or with the robot down what it starts with: every arm's joint gains, gravity corrections and speeds,
- * its tool frame's speed and its gripper's settings. A profile is a named tuning, the pair of an arm preset and a
+ * Gains: the tuning one controller runs the arms with, and the profiles that hold it. The tables show what the robot
+ * runs, or with the robot down what it starts with: every arm's joint gains and gravity corrections and its gripper's
+ * settings. How fast the arms move is Settings › Safety's. A profile is a named tuning, the pair of an arm preset and a
  * gripper preset; picking one stages its numbers into the tables as changes, an edit to a number is a change the same
  * way, and nothing reaches the robot until Apply. Save keeps what the tables show in a profile, the one the robot is
  * on or a new one, and the robot's own calibration with the workcell.
@@ -766,7 +761,6 @@ export function Tuning({
               leader={saved?.robot.arms[armIndex]?.role === 'leader'}
               before={current?.[armIndex] ?? null}
               names={jointNames(saved, armIndex, arm.joints.length)}
-              tops={topSpeeds(saved, armIndex, arm.joints.length)}
               editable={editable}
               onEdit={(field, value) => edit(armIndex, field, value)}
             />
@@ -786,17 +780,15 @@ function ArmCard({
   leader,
   before,
   names,
-  tops,
   editable,
   onEdit,
 }: {
   title: string
   arm: ArmTuning
-  /** A leader arm, whose handle is held by hand: no tool frame to speed, no gripper to tune. */
+  /** A leader arm, whose handle is held by hand: no gripper to tune. */
   leader: boolean
   before: ArmTuning | null
   names: string[]
-  tops: (number | undefined)[]
   editable: boolean
   onEdit: (field: TuningField, value: number) => void
 }) {
@@ -877,9 +869,7 @@ function ArmCard({
                     ? arm.guards?.max_kp?.[joint]
                     : column.key === 'kd'
                       ? arm.guards?.max_kd?.[joint]
-                      : column.key === 'max_dps'
-                        ? tops[joint]
-                        : undefined
+                      : undefined
                 const capped = ceiling !== undefined && Number.isFinite(ceiling)
                 return (
                   <td key={column.key} className="relative">
@@ -894,11 +884,7 @@ function ArmCard({
                     {capped && (
                       <span
                         className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[11px] text-subtle"
-                        title={
-                          column.key === 'max_dps'
-                            ? "The joint's top speed, the most this may be"
-                            : 'The ceiling the tick clamps this gain to'
-                        }
+                        title="The ceiling the tick clamps this gain to"
                       >
                         ≤ {ceiling}
                       </span>
@@ -910,26 +896,6 @@ function ArmCard({
           ))}
         </tbody>
       </table>
-      {!leader && (
-        <label className="flex items-center justify-between gap-3 border-t border-line pt-3">
-          <span className="flex flex-col gap-0.5">
-            <span className="text-[13px] font-semibold text-ink">
-              Tool frame max speed <span className="font-normal text-muted">m/s</span>
-            </span>
-            <span className="text-[11px] leading-4 text-subtle">
-              The fastest the gripper&rsquo;s tool frame moves, however the joints get it there.
-            </span>
-          </span>
-          <NumberField
-            label="Tool frame max speed"
-            className="w-28 shrink-0"
-            value={readField(arm, { speed: 'tcp_max_mps' })}
-            changed={changed({ speed: 'tcp_max_mps' })}
-            disabled={!editable}
-            onCommit={(value) => onEdit({ speed: 'tcp_max_mps' }, value)}
-          />
-        </label>
-      )}
       {!leader && arm.gripper !== null && (
         <div className="flex flex-col gap-2 border-t border-line pt-3">
           <span className="text-[13px] font-semibold text-ink">Gripper</span>

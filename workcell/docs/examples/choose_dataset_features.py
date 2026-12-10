@@ -33,7 +33,7 @@ with anvil.sim.World(robot=robot) as world:
         recorder.declare(channel=WRENCH)
         for step in range(100):
             wrench = {"force": {"x": 0.0, "y": 0.0, "z": 5.0 + math.sin(step / 10)}, "torque": [0.0, 0.1, 0.0]}
-            recorder.log(topic=WRENCH.topic, message=json.dumps(wrench).encode(), t_ns=time.monotonic_ns())
+            recorder.log(topic=WRENCH.topic, message=json.dumps(wrench).encode(), t_ns=anvil.control.monotonic_ns())
             time.sleep(0.01)
         episodes = [recorder.path]
         recorder.stop()

@@ -11,8 +11,10 @@ A compressed episode's camera is H.264, a frame of which is decoded by ffmpeg fr
 import json
 import math
 import re
+import shutil
 import struct
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,8 +37,6 @@ NAL_TYPE_MASK = 0x1F
 H264_IDR = 5
 # The JPEG quality a decoded frame is sent at, ffmpeg's 2 (best) to 31.
 JPEG_QUALITY = "3"
-# What `nice` exits with when the command it was to run is not found.
-NICE_NOT_FOUND = 127
 
 
 def inspect(path: Path) -> EpisodeInspection:
@@ -168,18 +168,24 @@ def _keyframe(unit: bytes) -> bool:
 def _decoded(units: list[bytes]) -> bytes:
     """The last of `units`, H.264 access units from a keyframe on, decoded and sent as a JPEG, at the lowest priority
     as the encoder is, since Inspect playing decodes a frame per camera after another while the loop may be running."""
-    command = [
-        *("nice", "-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "-"),
-        *("-vf", f"select=eq(n\\,{len(units) - 1})", "-frames:v", "1"),
-        *("-f", "image2pipe", "-c:v", "mjpeg", "-q:v", JPEG_QUALITY, "-"),
-    ]
-    decoded = subprocess.run(command, input=b"".join(units), capture_output=True, check=False)  # noqa: S603
-    if decoded.returncode == NICE_NOT_FOUND:
+    if shutil.which("ffmpeg") is None:
         message = (
             "the episode is compressed, and ffmpeg is not on PATH to decode it: POST /system/setup/ffmpeg "
             "(Settings › Data) sets it up, as does `anvil-robotics setup-ffmpeg`"
         )
         raise ApiError(status_code=503, code="no_ffmpeg", message=message)
+    command = [
+        *("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "-"),
+        *("-vf", f"select=eq(n\\,{len(units) - 1})", "-frames:v", "1"),
+        *("-f", "image2pipe", "-c:v", "mjpeg", "-q:v", JPEG_QUALITY, "-"),
+    ]
+    if sys.platform == "win32":
+        # Windows has no `nice`; the class under below normal, idle, gets no time while the loop keeps a core busy.
+        lowest = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    else:
+        command = ["nice", "-n", "19", *command]
+        lowest = {}
+    decoded = subprocess.run(command, input=b"".join(units), capture_output=True, check=False, **lowest)  # noqa: S603
     if decoded.returncode != 0 or not decoded.stdout:
         message = f"ffmpeg could not decode the frame: {decoded.stderr.decode(errors='replace').strip()}"
         raise ApiError(status_code=500, code="undecodable", message=message)

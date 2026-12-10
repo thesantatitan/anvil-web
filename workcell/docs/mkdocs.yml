@@ -41,6 +41,7 @@ nav:
       - Protect the motors from heat and overload: how-to/protect-the-motors.md
       - Log your own data into an episode: how-to/log-your-own-data.md
       - Choose what a dataset holds: how-to/choose-dataset-features.md
+      - Drive an end effector with your own code: how-to/drive-an-external-gripper.md
   - Explanation:
       - Actuators, joints and arms: explanation/actuators-joints-and-arms.md
       - The sim: explanation/the-sim.md

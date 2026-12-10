@@ -15,6 +15,11 @@ export interface Frame {
 }
 
 const HEADER_LENGTH_BYTES = 4
+
+/** What a camera that links at USB 3 but came up at USB 2 means and what to do about it, said beside its name. */
+export const USB2_FALLBACK_TEXT =
+  'A camera at USB 2 offers only its slower modes: unplug it and plug it back in, firmly, and it most often comes ' +
+  'back at USB 3.'
 // A camera the backend could not send, not open yet or stopped, is asked for again this often while it is wanted.
 const RETRY_CAMERA_MS = 2000
 

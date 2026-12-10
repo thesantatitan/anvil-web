@@ -7,13 +7,27 @@ import { cameraLocations, camerasOf, initialPicks, namesProblem } from './camera
 const MODE = { width_px: 640, height_px: 480, fps: 30 }
 const PORT = '/dev/v4l/by-path/pci-0000:00:14.0-usb-0:'
 const devices = [
-  { device: `${PORT}1:1.0-video-index0`, name: 'Integrated Camera', aliases: ['/dev/video0'] },
+  {
+    device: `${PORT}1:1.0-video-index0`,
+    name: 'Integrated Camera',
+    aliases: ['/dev/video0'],
+    serial: null,
+    usb_link: 'unknown' as const,
+  },
   {
     device: `${PORT}2:1.0-video-index0`,
     name: 'USB Camera',
     aliases: ['/dev/video2', '/dev/v4l/by-id/usb-Cam-index0'],
+    serial: null,
+    usb_link: 'unknown' as const,
   },
-  { device: `${PORT}3:1.0-video-index0`, name: 'USB Camera', aliases: ['/dev/video4'] },
+  {
+    device: `${PORT}3:1.0-video-index0`,
+    name: 'USB Camera',
+    aliases: ['/dev/video4'],
+    serial: '260323071542',
+    usb_link: 'unknown' as const,
+  },
 ]
 
 describe('initialPicks', () => {

@@ -45,7 +45,12 @@ const COINCIDENT_M = 0.005
 // A joint moving less than this, radians or meters for a prismatic one, is not drawn again: no pixel would change.
 const UNSEEN_MOTION = 1e-4
 
-const BACKGROUND = 0xf7f7f5
+// What the view clears to, which `SceneBoundary`'s notes fill its place with too.
+export const BACKGROUND = 0xf7f7f5
+// A part framed on its own is given this much room around it, and is never framed smaller than this, so a bare flange
+// is not looked at from inside it.
+const FRAMED_MARGIN = 1.5
+const MIN_FRAMED_M = 0.12
 // The view draws each finish a URDF names in one of three plain tones, warm under the lights, rather than the
 // description's own colors: white shells and structure, dark anodized parts, the motors and the rest light gray.
 // Each a URDF `rgba` channel, as urdf-loader sets one: linear, not sRGB.
@@ -118,15 +123,16 @@ function drawPlain(material: THREE.Material): void {
   material.depthWrite = true
 }
 
-/** Each actuator's joints in `robot`, by the URDF joints' names. */
-function actuatorJointsOf(robot: URDFRobot, specs: UrdfJoint[]): ActuatorJoints {
+/** Each actuator's joints in `robot`, by the URDF joints' names; or with `external`, each external joint's. */
+function actuatorJointsOf(robot: URDFRobot, specs: UrdfJoint[], external = false): ActuatorJoints {
   const joints: ActuatorJoints = new Map()
   for (const spec of specs) {
     const joint = robot.joints[spec.name]
-    if (spec.actuator === null || joint === undefined) continue
-    const ofActuator = joints.get(spec.actuator) ?? []
-    ofActuator.push({ joint, spec })
-    joints.set(spec.actuator, ofActuator)
+    const index = external ? spec.external : spec.actuator
+    if (index === null || joint === undefined) continue
+    const ofIndex = joints.get(index) ?? []
+    ofIndex.push({ joint, spec })
+    joints.set(index, ofIndex)
   }
   return joints
 }
@@ -168,11 +174,11 @@ export interface SceneView {
 type ActuatorJoints = Map<number, { joint: URDFJoint; spec: UrdfJoint }[]>
 
 /** Poses `joints` off `q`; whether any moved enough to show. */
-function poseJoints(joints: ActuatorJoints, q: number[]): boolean {
+function poseJoints(joints: ActuatorJoints, q: readonly (number | null)[]): boolean {
   let moved = false
   for (const [actuator, ofActuator] of joints) {
     const value = q[actuator]
-    if (value === undefined) continue
+    if (value === undefined || value === null) continue
     for (const { joint, spec } of ofActuator) {
       const angle = spec.scale * value + spec.offset
       if (Math.abs(angle - Number(joint.angle)) < UNSEEN_MOTION) continue
@@ -201,6 +207,8 @@ export class Scene {
   protected robot: URDFRobot | null = null
   // Each actuator's joints, and every mesh with the actuator it belongs to.
   private actuatorJoints: ActuatorJoints = new Map()
+  // Each joint of an external gripper, by its index in the `state` topic's `external_q`.
+  private externalJoints: ActuatorJoints = new Map()
   private meshes: Tinted[] = []
   // The link each gripper's fingers hang from, by the gripper's actuator: the gripper's body, which its actuator owns
   // whole.
@@ -248,6 +256,12 @@ export class Scene {
     this.renderer.domElement.style.display = 'block'
     this.renderer.domElement.style.touchAction = 'none'
     container.prepend(this.renderer.domElement)
+    // three.js sets itself up again on the context given back, its clear color back to black; the view draws only when
+    // asked.
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.renderer.setClearColor(BACKGROUND)
+      this.render()
+    })
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8f8f8b, 2.2))
     const key = new THREE.DirectionalLight(0xffffff, 1.6)
     key.position.set(-2, 4, 3)
@@ -318,6 +332,7 @@ export class Scene {
     this.scene.add(robot)
     this.robot = robot
     this.actuatorJoints = actuatorJointsOf(robot, joints)
+    this.externalJoints = actuatorJointsOf(robot, joints, true)
     this.linkTree = linkTreeOf(urdf)
     this.firstJoints = firstJointsOf(joints)
     this.drawFrames()
@@ -347,9 +362,34 @@ export class Scene {
     this.kept = view
   }
 
-  /** Poses every joint off one `state` message's `q`, drawing only when a joint moved enough to show. */
-  pose(q: number[]): void {
-    if (poseJoints(this.actuatorJoints, q)) this.render()
+  /**
+   * Looks at the link `name` and all that hangs from it, close up, in place of the whole robot: for a view of one part,
+   * such as an end effector. Nothing for a link the robot lacks, or before its meshes are in.
+   */
+  frameLink(name: string): void {
+    const link = this.robot?.links[name]
+    if (link === undefined) return
+    const box = new THREE.Box3().setFromObject(link)
+    if (box.isEmpty()) return
+    const size = Math.max(box.getSize(new THREE.Vector3()).length(), MIN_FRAMED_M)
+    const center = box.getCenter(new THREE.Vector3())
+    const distance = (size * FRAMED_MARGIN) / 2 / Math.sin((this.camera.fov * Math.PI) / 360)
+    this.framed = true
+    this.look({
+      position: center.clone().add(new THREE.Vector3(-0.75, 0.5, 0.45).normalize().multiplyScalar(distance)),
+      target: center,
+      near: distance / 100,
+      far: distance * 20,
+    })
+  }
+
+  /**
+   * Poses every joint off one `state` message's `q`, and an external gripper's off its `external_q`, drawing only when
+   * a joint moved enough to show.
+   */
+  pose(q: number[], externalQ: readonly (number | null)[] = []): void {
+    const moved = poseJoints(this.actuatorJoints, q)
+    if (poseJoints(this.externalJoints, externalQ) || moved) this.render()
   }
 
   /** Colors each actuator's meshes by its health, the selected one in the accent over all. */
@@ -529,6 +569,9 @@ export class Scene {
     if (this.frame !== 0) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
+      // three.js stops drawing only once `webglcontextlost` reaches it, a task after the context is gone: a frame
+      // between would compile shaders on the lost context, which Safari answers with a throw.
+      if (this.renderer.getContext().isContextLost()) return
       // The frames follow their links, whose matrices the pose has moved since the last frame.
       this.scene.updateMatrixWorld()
       this.frames.follow()

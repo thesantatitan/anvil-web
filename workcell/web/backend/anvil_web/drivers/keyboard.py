@@ -24,6 +24,7 @@ from anvil_web import config
 from anvil_web.headset import Headset
 from anvil_web.models import ApiError, RequestBody, RobotStatus
 from anvil_web.recorder import Recording
+from anvil_web.stream import Hub
 
 NAME = "keyboard"
 TITLE = "Keyboard and mouse"
@@ -117,7 +118,7 @@ class Keyboard:
             self._app.input(
                 keys=keyboard_input.held,
                 heading_rad=keyboard_input.heading_rad,
-                t_ns=time.monotonic_ns(),
+                t_ns=anvil.control.monotonic_ns(),
                 move_view=keyboard_input.move_view,
                 turn_view=keyboard_input.turn_view,
                 pressed=keyboard_input.pressed,
@@ -199,7 +200,7 @@ class Keyboard:
             while not self._stopped.is_set():
                 with self._lock:
                     if not self._paused:
-                        self._last = self._app.poll(q=self._runtime.latest().q, t_ns=time.monotonic_ns())
+                        self._last = self._app.poll(q=self._runtime.latest().q, t_ns=anvil.control.monotonic_ns())
                         self._runtime.send_command(command=self._last.command)
                 deadline_s += self._period_s
                 now_s = time.perf_counter()
@@ -244,5 +245,6 @@ def attach(  # noqa: PLR0913, PLR0917  every driver is attached with the same pa
     requests: queue.SimpleQueue,  # noqa: ARG001  nothing here asks the backend for anything
     headset: Headset,  # noqa: ARG001  nothing here drives the headset
     recording: Recording,
+    hub: Hub,  # noqa: ARG001  nothing here has more to say than the loop does
 ) -> Keyboard:
     return Keyboard(runtime=runtime, robot_config=robot_config, options=options, recording=recording)

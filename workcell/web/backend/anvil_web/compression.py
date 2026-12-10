@@ -4,15 +4,18 @@ episode left as it was, and the recording, driver or motion that made it so goes
 
 A Compress from the page asks for one episode. With the `auto_compress` preference on, every finished episode whose
 cameras are still JPEGs is queued too, and compressed oldest first: one canceled stays queued for the next idle
-stretch, and one that fails is said once and skipped for as long as the backend runs, never retried in a loop.
+stretch, and one that fails is said once and skipped for as long as the backend runs, never retried in a loop. Either
+way it is encoded at the settings the `compression` preference keeps.
 """
 
 import concurrent.futures
+import json
 import logging
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import anvil
 import anvil.recorder
@@ -34,6 +37,28 @@ QUEUE_POLL_S = 2.0
 MOVING = frozenset({Phase.HOMING, Phase.BURNING_IN, Phase.STOPPING})
 # Bytes in a megabyte, as an event says a size.
 BYTES_PER_MB = 1e6
+
+
+def defaults() -> dict[str, Any]:
+    """The settings the SDK compresses at unless given others, as its wire."""
+    return json.loads(anvil.recorder.CompressSettings().to_json())
+
+
+def settings() -> anvil.recorder.CompressSettings:
+    """The settings every compression runs at: what the preferences keep, laid over the SDK's defaults. Kept ones this
+    build does not read are passed over for the defaults, saying why."""
+    kept = config.load_preferences().compression
+    try:
+        return anvil.recorder.CompressSettings.from_json(wire=json.dumps(kept or {}))
+    except anvil.InvalidArgumentError as error:
+        logger.warning("the compression settings kept in the preferences do not read (%s); the defaults hold", error)
+        return anvil.recorder.CompressSettings()
+
+
+def kept(preferences: config.Preferences, settings: anvil.recorder.CompressSettings) -> config.Preferences:
+    """`preferences` keeping `settings`, as the fields that differ from the SDK's defaults, for every compression."""
+    differing = config.differences(shipped=defaults(), kept=json.loads(settings.to_json()))
+    return preferences.model_copy(update={"compression": differing or None})
 
 
 class Compressor:
@@ -188,8 +213,14 @@ class Compressor:
                 return None
             if path == self._asked:
                 self._asked = None
+            chosen = settings()
             try:
-                compression = anvil.recorder.Compression(path=path)
+                compression = anvil.recorder.Compression(
+                    path=path,
+                    crf=chosen.crf,
+                    preset=chosen.preset,
+                    keyframe_interval_s=chosen.keyframe_interval_s,
+                )
             except (ValueError, RuntimeError) as error:
                 self._failed.add(path)
                 self._hub.event(

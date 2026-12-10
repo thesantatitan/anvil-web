@@ -112,19 +112,8 @@ def _shipped_presets() -> tuple[list[ArmPreset], list[GripperPreset]]:
             arms: list[ArmKindGains] = []
             for description in descriptions:
                 section = _sections(description=description)[controller]
-                max_dps = section.max_dps or [None] * len(section.joints)
-                joints = [
-                    Gains(
-                        kp=_scaled(value=joint.kp, scale=level.gain),
-                        kd=joint.kd,
-                        max_dps=joint_max_dps,
-                    )
-                    for joint, joint_max_dps in zip(section.joints, max_dps, strict=True)
-                ]
-                arms += [
-                    ArmKindGains(variant=description.variant, role=role, joints=joints, tcp_max_mps=section.tcp_max_mps)
-                    for role in ROLES
-                ]
+                joints = [Gains(kp=_scaled(value=joint.kp, scale=level.gain), kd=joint.kd) for joint in section.joints]
+                arms += [ArmKindGains(variant=description.variant, role=role, joints=joints) for role in ROLES]
             arm_presets.append(
                 ArmPreset(
                     id=_shipped_id(kind="arms", of=controller, level=level.name),
@@ -268,7 +257,7 @@ def profile(store: TuningStore, profile_id: int) -> TuningProfile:
     """The profile numbered `profile_id`; a 404 for a number no profile has."""
     found = next((one for one in store.profiles if one.id == profile_id), None)
     if found is None:
-        message = f"no tuning profile {profile_id}; Settings > Gains & speeds lists the ones there are"
+        message = f"no tuning profile {profile_id}; Settings > Gains lists the ones there are"
         raise ApiError(status_code=404, code="not_found", message=message)
     return found
 
@@ -277,7 +266,7 @@ def arm_preset(store: TuningStore, preset_id: int) -> ArmPreset:
     """The arm preset numbered `preset_id`; a 404 for a number no arm preset has."""
     found = next((one for one in store.arm_presets if one.id == preset_id), None)
     if found is None:
-        message = f"no arm preset {preset_id}; Settings > Gains & speeds lists the ones there are"
+        message = f"no arm preset {preset_id}; Settings > Gains lists the ones there are"
         raise ApiError(status_code=404, code="not_found", message=message)
     return found
 
@@ -286,7 +275,7 @@ def gripper_preset(store: TuningStore, preset_id: int) -> GripperPreset:
     """The gripper preset numbered `preset_id`; a 404 for a number no gripper preset has."""
     found = next((one for one in store.gripper_presets if one.id == preset_id), None)
     if found is None:
-        message = f"no gripper preset {preset_id}; Settings > Gains & speeds lists the ones there are"
+        message = f"no gripper preset {preset_id}; Settings > Gains lists the ones there are"
         raise ApiError(status_code=404, code="not_found", message=message)
     return found
 
@@ -410,9 +399,10 @@ def applied(
     workcell: anvil.workcell.WorkcellConfig,
     controllers: list[str],
 ) -> Json:
-    """`settings`, a controller's as the SDK writes them, with `profile`'s arm preset's gains and speeds written over
-    each arm's and its gripper preset's settings over each gripper the preset is for; refused for a profile whose arm
-    preset does not fit the robot, which holds `controllers`."""
+    """`settings`, a controller's as the SDK writes them, with `profile`'s arm preset's gains written over each arm's
+    and its gripper preset's settings over each gripper the preset is for; refused for a profile whose arm preset does
+    not fit the robot, which holds `controllers`. How fast the arms move is the workcell's speed limits, which no
+    profile changes."""
     arms = arm_preset(store=store, preset_id=profile.arm_preset)
     refuse_unfit(profile=profile, preset=arms, workcell=workcell, controllers=controllers)
     grip = None if profile.gripper_preset is None else gripper_preset(store=store, preset_id=profile.gripper_preset)
@@ -423,11 +413,6 @@ def applied(
         arm_gains = gains_for(preset=arms, arm=arm)
         for joint, gains in zip(arm_tuning["joints"], arm_gains.joints, strict=True):
             joint["kp"], joint["kd"] = gains.kp, gains.kd
-        max_dps = [gains.max_dps for gains in arm_gains.joints]
-        if None not in max_dps:
-            arm_tuning["speed"]["max_dps"] = max_dps
-        if arm_gains.tcp_max_mps is not None:
-            arm_tuning["speed"]["tcp_max_mps"] = arm_gains.tcp_max_mps
         gripper = arm_tuning["gripper"]
         own = None if grip is None else settings_for(preset=grip, arm=arm)
         if own is not None and gripper is not None:
@@ -445,13 +430,8 @@ def captured_arms(settings: Json, workcell: anvil.workcell.WorkcellConfig) -> li
         if arm_tuning is None:
             continue
         kind = arm_kind(arm)
-        speed = arm_tuning["speed"]
-        max_dps = speed["max_dps"] or [None] * len(arm_tuning["joints"])
-        joints = [
-            Gains(kp=joint["kp"], kd=joint["kd"], max_dps=joint_max_dps)
-            for joint, joint_max_dps in zip(arm_tuning["joints"], max_dps, strict=True)
-        ]
-        arm_gains = ArmKindGains(variant=kind[0], role=kind[1], joints=joints, tcp_max_mps=speed["tcp_max_mps"])
+        joints = [Gains(kp=joint["kp"], kd=joint["kd"]) for joint in arm_tuning["joints"]]
+        arm_gains = ArmKindGains(variant=kind[0], role=kind[1], joints=joints)
         kind_gains = by_kind.setdefault(kind, arm_gains)
         if kind_gains is arm_gains:
             captured.append(arm_gains)
@@ -510,7 +490,7 @@ def add_profile(
 def add_arm_preset(
     store: TuningStore, name: str, controller: str, settings: Json, workcell: anvil.workcell.WorkcellConfig
 ) -> ArmPreset:
-    """Adds a preset of the arm gains and speeds `controller` runs now to `store`."""
+    """Adds a preset of the arm gains `controller` runs now to `store`."""
     unique_name(taken=[one.name for one in store.arm_presets if one.controller == controller], name=name)
     added = ArmPreset(
         id=store.next_id, name=name, controller=controller, arms=captured_arms(settings=settings, workcell=workcell)

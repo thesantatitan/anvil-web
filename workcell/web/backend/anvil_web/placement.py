@@ -89,13 +89,17 @@ def placed(workcell: anvil.workcell.WorkcellConfig, change: PlacementChange) -> 
 
 def exported(workcell: anvil.workcell.WorkcellConfig) -> bytes:
     """The robot as it stands as a zip: its composed URDF, and beside it every mesh it names at the path it names it
-    by, so the directory loads as it is in another program."""
+    by, one a gripper names by its absolute path at that path made relative, so the directory loads as it is in another
+    program."""
     robot_config = workcell.robot
+    urdf = robot_config.composed_urdf()
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
-        zipped.writestr(f"{EXPORT_DIR}/{EXPORT_URDF}", robot_config.composed_urdf())
         for filename in robot_config.mesh_files():
-            zipped.writestr(f"{EXPORT_DIR}/{filename}", anvil.recorder.mesh(filename=filename))
+            relative = filename.lstrip("/")
+            urdf = urdf.replace(f'filename="{filename}"', f'filename="{relative}"')
+            zipped.writestr(f"{EXPORT_DIR}/{relative}", anvil.recorder.mesh(filename=filename))
+        zipped.writestr(f"{EXPORT_DIR}/{EXPORT_URDF}", urdf)
     return archive.getvalue()
 
 

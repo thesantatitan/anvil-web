@@ -36,6 +36,7 @@ COMMANDS = {
 # Files copied as they are, under the bundle's name for each.
 FILES = {
     "device.json": Path("/etc/anvil/device.json"),
+    "image.txt": Path("/etc/anvil/image"),
     "kernel-choice.txt": Path("/etc/anvil/kernel"),
     "os-release.txt": Path("/etc/os-release"),
     "workcell.json": WORKCELL_PATH,

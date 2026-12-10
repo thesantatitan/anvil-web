@@ -89,8 +89,6 @@ describe('controller tuning', () => {
     for (const [field, value] of [
       [{ joint: 0, key: 'kp' }, 7],
       [{ joint: 0, key: 'scale' }, 0.9],
-      [{ joint: 0, key: 'max_dps' }, 33],
-      [{ speed: 'tcp_max_mps' }, 0.4],
       [{ gripper: 'stiffness_nm_per_m' }, 12],
       [{ joint: 1, key: 'rest_deg' }, 30],
     ] as const) {
@@ -119,21 +117,12 @@ describe("ee_pose's rest posture", () => {
 })
 
 describe('a preset in a line', () => {
-  it('spans each gain over every joint, and says a speed only when every joint has one', () => {
-    const joint = (kp: number, kd: number, max_dps: number | null) => ({ kp, kd, max_dps })
-    const arms = [
-      {
-        variant: 'openarm/v2',
-        role: 'follower',
-        joints: [joint(20, 1.2, 90), joint(60.04, 1.2, 180)],
-        tcp_max_mps: 0.5,
-      },
-    ]
-    expect(armPresetLine({ arms })).toBe('kp 20–60 · kd 1.2 · ≤ 90–180 °/s · tool ≤ 0.5 m/s')
-    arms[0]!.joints[1]!.max_dps = null
-    expect(armPresetLine({ arms })).toBe('kp 20–60 · kd 1.2 · tool ≤ 0.5 m/s')
-    const leader = { variant: 'openarm/v2', role: 'leader', joints: [joint(0, 0, null)], tcp_max_mps: 1.5 }
-    expect(armPresetLine({ arms: [...arms, leader] })).toBe('kp 20–60 · kd 1.2 · tool ≤ 0.5 m/s')
+  it('spans each gain over every joint, and leaves out a leader moved by hand', () => {
+    const joint = (kp: number, kd: number) => ({ kp, kd })
+    const arms = [{ variant: 'openarm/v2', role: 'follower', joints: [joint(20, 1.2), joint(60.04, 1.2)] }]
+    expect(armPresetLine({ arms })).toBe('kp 20–60 · kd 1.2')
+    const leader = { variant: 'openarm/v2', role: 'leader', joints: [joint(0, 0)] }
+    expect(armPresetLine({ arms: [...arms, leader] })).toBe('kp 20–60 · kd 1.2')
     const grip = { max_torque_nm: 2, stiffness_nm_per_m: 30, opening_scale: 1, shut_torque_nm: 0.25 }
     expect(gripperPresetLine({ kp: 8, kd: 0.3, assist: grip, arms: {} })).toBe(
       'kp 8 · kd 0.3 · max 2 N·m · stiffness 30 N·m/m · opening 1× · shut 0.25 N·m'
@@ -146,12 +135,12 @@ describe('a preset in a line', () => {
 describe('a preset over a tuning', () => {
   it('writes what it holds over each arm, and is held only by a tuning that runs exactly that', () => {
     const tuning = savedTuning(wire, 'ee_pose')
-    const soft = { kp: 12, kd: 0.8, max_dps: 60 }
-    const arms = { on_arms: [{ variant: 'openarm/v2', role: 'follower', joints: [soft, soft], tcp_max_mps: null }] }
+    const soft = { kp: 12, kd: 0.8 }
+    const arms = { on_arms: [{ variant: 'openarm/v2', role: 'follower', joints: [soft, soft] }] }
     const staged = withArmPreset(tuning, arms)
     expect(staged[0]?.joints.map((gains) => gains.kp)).toEqual([12, 12])
-    // A speed the preset states none of is left as the arm has it.
-    expect(staged[0]?.speed).toEqual({ max_dps: [60, 60], tcp_max_mps: 1.5 })
+    // How fast the arm moves is the workcell's speed limits, which no preset touches.
+    expect(staged[0]?.speed).toEqual(tuning[0]?.speed)
     // The gravity correction is the robot's own, which no preset touches.
     expect(sameCalibration(staged, tuning)).toBe(true)
     expect([holdsArmPreset(staged, arms), holdsArmPreset(tuning, arms)]).toEqual([true, false])
@@ -166,7 +155,6 @@ describe('a preset over a tuning', () => {
         { kp: 12, kd: 0.8 },
         { kp: 12, kd: 0.8 },
       ],
-      speed: { max_dps: [60, 60], tcp_max_mps: 1.5 },
       gripper: { kp: 0.1, kd: 0.05, assist: { ...assist, max_torque_nm: 0.5 } },
     })
   })

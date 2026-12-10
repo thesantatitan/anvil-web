@@ -5,7 +5,7 @@ import { call, client, type RobotStatus } from '@/api/client'
 import { useExperimental } from '@/api/experimental'
 import { useCollisions } from '@/api/collisions'
 import { severityLabel } from '@/api/findings'
-import { canStateLabel, healthOf, isLive, type UrdfJoint } from '@/api/motors'
+import { canStateLabel, isLive, type UrdfJoint } from '@/api/motors'
 import { robotName, type CameraConfig, type WorkcellWire } from '@/api/workcell'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Loading } from '@/components/Loading'
@@ -20,6 +20,7 @@ import { CollisionsCard } from './Collisions'
 import { armLabel, useArmLabels, useHardware, useLoaded } from './data'
 import { KeepOutRows } from './KeepOut'
 import { MotorDialog, MotorList } from './MotorList'
+import { loopReadings, scannedReadings, type ReadingSource } from './readings'
 import { clipLengthS, useFaultReplay } from './useFaultReplay'
 import { useKeepOut } from './useKeepOut'
 import { frustumCameras } from './layers'
@@ -46,7 +47,7 @@ export function RobotView({
   onSelect: (actuator: number | null) => void
 }) {
   const { robot, motors, saved, hardware } = glance
-  const { urdf, preferences } = useHealth()
+  const { urdf, preferences, open: openDetails } = useHealth()
   const labels = useArmLabels(saved, motors)
   const { collisions } = useCollisions({ follow: true, read: saved !== null && saved !== undefined })
   const keepOut = useKeepOut(collisions, robot)
@@ -59,12 +60,24 @@ export function RobotView({
   const replay = useFaultReplay(`${faulted?.actuator ?? ''} ${robot?.phase ?? ''}`)
   const replayed = replay.frame?.state
   const state = replayed ?? glance.state
-  const health = useMemo(
-    () =>
-      replayed ? new Map(motors.map((motor) => [motor.actuator, healthOf(replayed, motor.actuator)])) : glance.health,
-    [replayed, motors, glance.health]
-  )
   const shown = selected ?? faulted?.actuator ?? null
+  // With no loop to read the motors, what a scan of the CAN interfaces read of them while the robot is down.
+  const scanned = useMemo(() => scannedReadings(hardware.report, saved, motors), [hardware.report, saved, motors])
+  const readings = useMemo(() => (state ? loopReadings(state, motors) : scanned), [state, motors, scanned])
+  // A motor at fault is red in the view as in the list, whichever read it.
+  const health = useMemo(
+    () => new Map(motors.map((motor) => [motor.actuator, readings?.get(motor.actuator)?.health ?? 'off'])),
+    [motors, readings]
+  )
+  const source: ReadingSource = replayed
+    ? 'replay'
+    : state
+      ? isLive(robot)
+        ? 'live'
+        : 'last'
+      : scanned
+        ? 'scan'
+        : 'none'
   const experimental = useExperimental()
   const variant = saved?.robot.arms[0]?.description
   const reach = preferences?.view_reach_envelope ?? false
@@ -150,8 +163,8 @@ export function RobotView({
       </div>
       <MotorDialog
         motor={motors.find((candidate) => candidate.actuator === selected)}
-        state={state}
-        health={selected === null ? 'off' : (health.get(selected) ?? 'off')}
+        reading={selected === null ? undefined : readings?.get(selected)}
+        scannedAt={source === 'scan' ? hardware.readAt : undefined}
         saved={saved}
         down={robot?.phase === 'down'}
         sim={robot?.sim === true}
@@ -160,11 +173,11 @@ export function RobotView({
       <div className="flex w-full shrink-0 flex-col gap-3 md:w-72">
         <MotorList
           glance={glance}
-          state={state}
-          health={health}
+          readings={readings}
+          source={source}
           selected={shown}
           onSelect={onSelect}
-          replaying={replayed !== undefined}
+          onOpenAll={() => openDetails('motors')}
         />
         {robot?.sim === false && <Connections robot={robot} hardware={hardware} saved={saved} />}
         {saved && experimental.collision_avoidance && (
@@ -244,7 +257,7 @@ function Connections({
             className="-my-2 -mr-2 h-8 px-2 text-xs"
             disabled={hardware.scanning || robot?.phase !== 'down'}
             onClick={() => void hardware.scan()}
-            title="Probes every CAN interface for motors and runs the saved workcell's readiness check; holds the robot down meanwhile"
+            title="Probes every CAN interface for motors, reads each one's status, position and temperatures, and runs the saved workcell's readiness check; holds the robot down meanwhile"
           >
             {hardware.scanning ? <Spinner className="size-3.5" /> : <ScanSearch className="size-3.5" />}
             Scan CAN interfaces
@@ -288,7 +301,8 @@ function Connections({
       )}
       {report === undefined && !hardware.live && (
         <span className="text-[13px] leading-[18px] text-muted">
-          The robot is inactive. Scan CAN interfaces to see what answers on each CAN interface.
+          The robot is inactive. Scan CAN interfaces to see what answers on each, and to read the motors without
+          activating.
         </span>
       )}
       {report?.report && !report.report.ok && (

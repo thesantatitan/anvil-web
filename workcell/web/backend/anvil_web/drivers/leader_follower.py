@@ -15,6 +15,7 @@ from anvil_web import config
 from anvil_web.headset import Headset
 from anvil_web.models import RequestBody, RobotStatus
 from anvil_web.recorder import Recording
+from anvil_web.stream import Hub
 
 NAME = "leader_follower"
 TITLE = "Leader arms"
@@ -87,11 +88,16 @@ class LeaderFollower:
 
     def __init__(self, runtime: anvil.control.Runtime, robot_config: anvil.workcell.RobotConfig) -> None:
         self._runtime = runtime
-        self._followers = [
-            (arm.name, list(arm_layout.chain_actuators))
-            for arm, arm_layout in zip(robot_config.arms, robot_config.layout().arms, strict=True)
-            if arm.role == anvil.workcell.Role.FOLLOWER
-        ]
+        layouts = dict(zip((arm.name for arm in robot_config.arms), robot_config.layout().arms, strict=True))
+        # Each follower's chain, and every actuator of the one leader on its side, which it alone copies.
+        self._followers: list[tuple[str, list[int], list[int]]] = []
+        for arm in robot_config.arms_where(role=anvil.workcell.Role.FOLLOWER):
+            (leader,) = robot_config.arms_where(side=arm.side, role=anvil.workcell.Role.LEADER)
+            leader_layout = layouts[leader.name]
+            gripper = [] if leader_layout.gripper_actuator is None else [leader_layout.gripper_actuator]
+            self._followers.append(
+                (arm.name, list(layouts[arm.name].chain_actuators), [*leader_layout.chain_actuators, *gripper])
+            )
         self.kind = CONTROLLER
         self._controller = runtime.controller(kind=CONTROLLER)
         runtime.activate(controller=self._controller)
@@ -109,13 +115,14 @@ class LeaderFollower:
         """Nothing to take in: every tick copies the leaders as they stand."""
 
     def status(self) -> dict[str, Any]:
-        """By follower, how far its worst chain joint stands from its leader's, while `leader_follower` is ticking."""
+        """By follower, how far its worst chain joint stands from its leader's, and which of its leader's actuators it
+        holds for, while `leader_follower` is ticking: a leader actuator out holds only the follower copying it."""
         try:
             snapshot = self._runtime.latest()
         except anvil.control.HwFaultError:
             # The robot's status reports the fault; a status that raised would take the page's stream down with it.
-            return {"followers": [{"name": name, "lag_rad": None} for name, _ in self._followers]}
-        following = snapshot.active == self._controller.name and snapshot.trace is not None
+            snapshot = None
+        following = snapshot is not None and snapshot.active == self._controller.name and snapshot.trace is not None
         return {
             "followers": [
                 {
@@ -125,8 +132,14 @@ class LeaderFollower:
                     )
                     if following
                     else None,
+                    "holding": {
+                        "unmeasured": [a for a in snapshot.trace.leaders_unmeasured_actuators if a in leader],
+                        "undriven": [a for a in snapshot.trace.leaders_undriven_actuators if a in leader],
+                    }
+                    if following
+                    else {"unmeasured": [], "undriven": []},
                 }
-                for name, actuators in self._followers
+                for name, actuators, leader in self._followers
             ]
         }
 
@@ -138,5 +151,6 @@ def attach(  # noqa: PLR0913, PLR0917  every driver is attached with the same pa
     requests: queue.SimpleQueue,  # noqa: ARG001  nothing here asks the backend for anything
     headset: Headset,  # noqa: ARG001  nothing here drives the headset
     recording: Recording,  # noqa: ARG001  nothing here sees more than the loop does
+    hub: Hub,  # noqa: ARG001  nothing here has more to say than the loop does
 ) -> LeaderFollower:
     return LeaderFollower(runtime=runtime, robot_config=robot_config)

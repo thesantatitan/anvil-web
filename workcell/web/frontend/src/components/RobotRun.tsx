@@ -159,8 +159,8 @@ export function RunNotes() {
               <span className="text-muted">
                 Strict start waits for every motor but the grippers', every CAN interface and every camera to answer,
                 and those below did not. Power and wire them, then Activate again, or turn strict start off in{' '}
-                <Link to="/settings?tab=startup" className="font-medium text-ink underline underline-offset-2">
-                  Settings › Startup
+                <Link to="/settings?tab=safety" className="font-medium text-ink underline underline-offset-2">
+                  Settings › Safety
                 </Link>{' '}
                 to bring the robot up without them.
               </span>

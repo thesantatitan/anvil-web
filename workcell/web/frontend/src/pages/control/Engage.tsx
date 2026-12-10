@@ -35,8 +35,8 @@ function useEngaged(): [boolean | null, () => void] {
 
 /** While the leader arms drive: disengage to hold the followers still and reposition the leaders, engage to move each
  *  follower to its leader and mirror again. It says what the followers do, in place of the hint under the record
- *  button. */
-export function Engage() {
+ *  button, or `holding`, which followers hold still for a leader joint out, while there are any. */
+export function Engage({ holding }: { holding: string | null }) {
   const [engaged, reload] = useEngaged()
   const action = useAction()
   if (engaged === null) return null
@@ -58,9 +58,11 @@ export function Engage() {
         {engaged ? 'Disengage' : 'Engage'}
       </Button>
       <span className="px-1 text-center text-[13px] text-muted">
-        {engaged
-          ? 'The followers mirror the leader arms. Disengage to hold them still and set the leaders down anywhere'
-          : 'Disengaged: the followers hold still and the leaders float. Engage moves each follower to its leader'}
+        {engaged && holding !== null
+          ? holding
+          : engaged
+            ? 'The followers mirror the leader arms. Disengage to hold them still and set the leaders down anywhere'
+            : 'Disengaged: the followers hold still and the leaders float. Engage moves each follower to its leader'}
       </span>
       <ForceFeedbackSwitch />
       <ErrorNote error={action.error} />

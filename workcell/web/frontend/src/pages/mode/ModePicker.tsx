@@ -5,13 +5,13 @@ import {
   arrangementLabel,
   CONTROLS,
   familyLabel,
-  drivenGripperOf,
   OPENYAM_MOUNTS,
   REMOTE_CONTROLLERS,
   POLICY,
   SOURCES,
   versionLabel,
   type Control,
+  type Mode,
   type RemoteController,
 } from '@/api/workcell'
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/Dialog'
@@ -22,6 +22,7 @@ import { sceneCopy, STAND } from '@/api/scenes'
 import { cn } from '@/lib/utils'
 import { AgentNote, RemoteInstructions, SENDING } from '@/pages/control/RemoteHelp'
 
+import { EndEffectorOptions } from './EndEffectorOptions'
 import { levels, pickRobot, type RobotChange } from './robotChoice'
 import type { ModeChoice } from './useModeChoice'
 
@@ -90,6 +91,12 @@ export function RobotOptions({ choice, detected }: { choice: ModeChoice; detecte
   const chosen = robots.find((robot) => robot.robot === chosenRobot)
   // What the buses carry says nothing about the robot a sim stands up.
   const found = sim ? undefined : robots.find((robot) => robot.robot === detected)
+  // The robot each family was on when it was last left, which its card stands for until it is chosen again.
+  const [leftOn, setLeftOn] = useState<Record<string, string>>({})
+  const go = (to: Mode) => {
+    if (chosen) setLeftOn({ ...leftOn, [chosen.family]: chosen.robot })
+    setRobot(to.robot)
+  }
   return (
     <>
       <section className="flex flex-col gap-2">
@@ -97,13 +104,17 @@ export function RobotOptions({ choice, detected }: { choice: ModeChoice; detecte
         <div className="grid grid-cols-2 gap-2.5">
           {[...new Set(robots.map((robot) => robot.family))].map((name) => {
             const selected = name === chosen?.family
-            // The robot this card stands for: the chosen one, else where choosing the family would land.
-            const shown = selected ? chosen : pickRobot(robots, chosen, { family: name }, found)
+            // The robot this card stands for: the chosen one, else the one it was left on, else where choosing the
+            // family would land.
+            const shown = selected
+              ? chosen
+              : (robots.find((robot) => robot.robot === leftOn[name]) ??
+                pickRobot(robots, chosen, { family: name }, found))
             if (!shown) return null
             const family = robots.filter((robot) => robot.family === name)
             const pick = (change: RobotChange) => {
               const picked = pickRobot(robots, shown, change, found)
-              if (picked) setRobot(picked.robot)
+              if (picked) go(picked)
             }
             const versions = levels(family, (robot) => robot.version)
             const arrangements = levels(
@@ -117,7 +128,7 @@ export function RobotOptions({ choice, detected }: { choice: ModeChoice; detecte
                   aria-pressed={selected}
                   aria-label={familyLabel(name)}
                   className="absolute inset-0 cursor-pointer rounded-md disabled:cursor-not-allowed"
-                  onClick={() => setRobot(shown.robot)}
+                  onClick={() => go(shown)}
                 />
                 <span className="pointer-events-none flex flex-col gap-1">
                   <span className="flex items-center justify-between gap-2">
@@ -172,51 +183,8 @@ export function RobotOptions({ choice, detected }: { choice: ModeChoice; detecte
           })}
         </div>
       </section>
-      <GripperOptions choice={choice} />
+      <EndEffectorOptions choice={choice} />
     </>
-  )
-}
-
-/**
- * What the followers end in: the gripper they ship with, as nearly everyone keeps, or the customer's own, a dexterous
- * hand say, which their code drives and the robot then drives no gripper for, so none is ever missing.
- */
-function GripperOptions({ choice }: { choice: ModeChoice }) {
-  const { chosenRobot, control, presetOf, externalGripper, setExternalGripper } = choice
-  const follower = (presetOf(chosenRobot, control) ?? presetOf(chosenRobot, 'quest'))?.wire.robot.arms.find(
-    (arm) => arm.role === 'follower'
-  )
-  const shipped = follower && drivenGripperOf(follower)
-  const options = [
-    {
-      external: false,
-      label: shipped?.family === 'anvil-gripper' ? 'Anvil gripper' : 'Standard gripper',
-      description: 'The gripper the arms ship with',
-    },
-    {
-      external: true,
-      label: 'External',
-      description: 'Your own end effector, a dexterous hand for example, driven by your code',
-    },
-  ]
-  return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-muted">Gripper</h3>
-      <div className="grid grid-cols-2 gap-2.5">
-        {options.map((option) => (
-          <button
-            key={option.label}
-            type="button"
-            aria-pressed={option.external === externalGripper}
-            className={cn(optionClass(option.external === externalGripper), 'min-h-0 py-2.5')}
-            onClick={() => setExternalGripper(option.external)}
-          >
-            <span className="text-[15px] font-semibold">{option.label}</span>
-            <span className="text-[13px] text-muted">{option.description}</span>
-          </button>
-        ))}
-      </div>
-    </section>
   )
 }
 

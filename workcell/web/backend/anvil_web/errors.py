@@ -15,7 +15,7 @@ from collections.abc import Callable
 from types import TracebackType
 
 import anvil
-from anvil._telemetry import exceptions_of, report
+from anvil._telemetry import exceptions_of, log, report
 from pydantic import ValidationError
 
 from . import config, logs
@@ -28,6 +28,9 @@ REFUSALS = (anvil.Error, ApiError, ValidationError)
 # exit, which an exception the process died of was reported before. Any other result, a signal, a core dump, the
 # watchdog, the out-of-memory killer, a timeout, is reported after it.
 SAID_BY_THE_PROCESS = ("success", "exit-code")
+# How systemd says something outside it sent the process SIGKILL, which no bug sends: systemd's own kills, a stop that
+# hung and the kernel's out-of-memory killer, are results of their own, `timeout` and `oom-kill`.
+KILLED_FROM_OUTSIDE = ("signal", "KILL")
 # The line the crash trace starts with, naming the release that wrote it: a dump left for the next start to report may
 # be read by a newer release after an update. faulthandler writes no line starting with it.
 TRACE_HEADER = "# written by "
@@ -93,12 +96,23 @@ def watch_backend(context: Context) -> None:
 
 def exited() -> None:
     """`anvil-web report-exit`, the service's `ExecStopPost`: reports the backend dying where nothing in it could say
-    why, as systemd tells it, with the stacks faulthandler dumped as it went."""
+    why, as systemd tells it, with the stacks faulthandler dumped as it went; and logging a SIGKILL from outside, which
+    is no bug."""
     result = os.environ.get("SERVICE_RESULT", "success")
     if result in SAID_BY_THE_PROCESS:
         return
-    dump = config.CRASH_TRACE_PATH.read_text() if config.CRASH_TRACE_PATH.exists() else ""
     code, status = os.environ.get("EXIT_CODE"), os.environ.get("EXIT_STATUS")
+    # No bug to report, and no dump to empty: faulthandler writes nothing as SIGKILL ends the process.
+    if (result, status) == KILLED_FROM_OUTSIDE:
+        log(
+            level="warn",
+            logger="anvil_web",
+            message="the web app was killed with SIGKILL from outside systemd: by hand, by a script, or by a "
+            "user-space out-of-memory killer such as earlyoom; systemd restarts it",
+            thread=None,
+        )
+        return
+    dump = config.CRASH_TRACE_PATH.read_text() if config.CRASH_TRACE_PATH.exists() else ""
     report(
         exceptions=[
             {

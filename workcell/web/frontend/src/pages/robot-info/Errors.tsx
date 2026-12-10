@@ -9,6 +9,8 @@ import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
 import { copyText } from '@/lib/copyText'
+import { CARD_LOST_DETAIL, CARD_LOST_TEXT } from '@/health/categories'
+import { RecoverCanCard } from '@/health/RecoverCanCard'
 import { useAction } from '@/lib/useAction'
 import { usePoll } from '@/lib/usePoll'
 import { cn } from '@/lib/utils'
@@ -68,9 +70,11 @@ export function Errors({ glance, onShow }: { glance: Glance; onShow: (actuator: 
       </span>
       {fault !== null && <HwFault fault={fault} />}
       {glance.canCard?.lost && (
-        <Problem title="The CAN card has dropped off the PCIe bus" badge="reboot">
-          <span>{glance.canCard.lost}</span>
-          <Steps steps={['Deactivate', 'Reboot the robot’s computer', 'Activate again']} />
+        <Problem title={CARD_LOST_TEXT} badge="recover">
+          <span>{CARD_LOST_DETAIL}</span>
+          <span>
+            <RecoverCanCard />
+          </span>
         </Problem>
       )}
       {drives.map((joint) => {

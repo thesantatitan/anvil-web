@@ -52,7 +52,7 @@ function hasLoop(robot: RobotStatus | undefined): boolean {
  */
 export function useHardware(robot: RobotStatus | undefined) {
   // With whether the robot had a loop when it was read: a report from before it came up or went down is stale.
-  const [read, setRead] = useState<{ live: boolean; report: HardwareReport } | undefined>(undefined)
+  const [read, setRead] = useState<{ live: boolean; report: HardwareReport; at: Date } | undefined>(undefined)
   const [error, setError] = useState<unknown>(null)
   const [scanning, setScanning] = useState(false)
   const live = hasLoop(robot)
@@ -61,7 +61,7 @@ export function useHardware(robot: RobotStatus | undefined) {
   const poll = useCallback(() => {
     call(client.GET('/api/v1/hardware')).then(
       (report) => {
-        setRead({ live: true, report })
+        setRead({ live: true, report, at: new Date() })
         setError(null)
       },
       (refused: unknown) => setError(refused)
@@ -73,7 +73,7 @@ export function useHardware(robot: RobotStatus | undefined) {
     setScanning(true)
     setError(null)
     try {
-      setRead({ live: false, report: await call(client.POST('/api/v1/hardware/probe')) })
+      setRead({ live: false, report: await call(client.POST('/api/v1/hardware/probe')), at: new Date() })
     } catch (refused) {
       setError(refused)
     } finally {
@@ -84,8 +84,11 @@ export function useHardware(robot: RobotStatus | undefined) {
   // A read from before the robot came up or went down is of a robot no longer there: once it changes, none is shown
   // until the next, rather than a scan from before an Activate coming back after the Deactivate.
   if (read !== undefined && read.live !== live) setRead(undefined)
-  const report = read?.live === live ? read.report : undefined
-  return useMemo(() => ({ report, error, scanning, scan, live }), [report, error, scanning, scan, live])
+  const current = read?.live === live ? read : undefined
+  const report = current?.report
+  // When `report` was read, by this page's clock.
+  const readAt = current?.at
+  return useMemo(() => ({ report, readAt, error, scanning, scan, live }), [report, readAt, error, scanning, scan, live])
 }
 
 /** The saved workcell's arm by its name, `undefined` for one it does not have. */

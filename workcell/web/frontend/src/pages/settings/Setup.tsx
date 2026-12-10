@@ -6,9 +6,9 @@ import { CanReading } from '@/pages/mode/CanReading'
 import { ControlLabel } from '@/pages/mode/ControlLabel'
 import { RobotEditor, SaveButton } from '@/pages/mode/RobotEditor'
 
-import { Grippers } from './Grippers'
+import { EndEffectorJoints } from './EndEffectorJoints'
 
-/** Setup: the robot and how it is controlled, changing either and its ports, and an external gripper's details. */
+/** Setup: the robot and how it is controlled, changing either and its ports, and the joints the customer's code moves. */
 export function Setup({
   robot,
   saved,
@@ -35,7 +35,7 @@ export function Setup({
         </div>
       </Card>
       <ChangeRobot robot={robot} saved={saved} mode={mode} onSaved={onSaved} />
-      <Grippers saved={saved} onSaved={onSaved} />
+      <EndEffectorJoints saved={saved} />
     </div>
   )
 }

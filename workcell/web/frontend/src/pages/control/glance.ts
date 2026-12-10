@@ -1,5 +1,7 @@
 import type { RobotStatus, Schemas } from '@/api/client'
 import type { Health, Motor } from '@/api/motors'
+import type { CameraHistory } from '@/health/cameraHistory'
+import type { CanTraffic } from '@/health/canTraffic'
 import type { Sessions } from '@/api/sessions'
 import type { StateData } from '@/api/stream'
 import { episodeOfPath, nextEpisode, type DriverStatus, type StepId } from '@/api/teleop'
@@ -33,6 +35,10 @@ export interface Glance {
   hardware: ReturnType<typeof useHardware>
   /** The box's PCIe CAN card, `null` on a box without one, `undefined` before it is read. */
   canCard: Schemas['CanCard'] | null | undefined
+  /** The frames the loop sends the drives and has answered, as counts and as rates over the last minute. */
+  canTraffic: CanTraffic
+  /** Each camera's rate and the frames it dropped, a reading a second over the last minute. */
+  cameraHistory: CameraHistory
   /** Whether the robot is in the sim: up, what it came up on; down, what Activate brings it up on; `undefined` before
    * it is read. */
   sim: boolean | undefined
@@ -61,7 +67,7 @@ export function jointShort(joint: string): string {
 }
 
 // A loop below this share of its rate, or a camera below this share of its fps, is called slow: lenient on purpose.
-const SLOW_SHARE = 0.8
+export const SLOW_SHARE = 0.8
 
 /**
  * The cameras as the page shows them. One the sim renders reads at its full rate with nothing dropped while it
@@ -70,7 +76,7 @@ const SLOW_SHARE = 0.8
  */
 export function shownCameras(cameras: Schemas['CameraStatus'][]): Schemas['CameraStatus'][] {
   return cameras.map((camera) =>
-    camera.device === null && camera.error === null && camera.achieved_fps !== 0
+    camera.device === null && camera.error === null && !camera.opening && camera.achieved_fps !== 0
       ? { ...camera, achieved_fps: camera.fps, frames_dropped: 0 }
       : camera
   )

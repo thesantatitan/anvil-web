@@ -31,7 +31,13 @@ export default defineConfig({
   ],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { proxy: { '/api': { target: BACKEND, ws: true }, '/sdk-docs': BACKEND } },
-  // three.js is a chunk of its own, loaded by the robot view alone.
-  build: { chunkSizeWarningLimit: 700 },
+  // three.js is a chunk of its own, loaded by the robot view alone. Source maps without the comment that points a
+  // browser at them, and without the source itself, as the libraries' debug files are: build.sh uploads them to Sentry
+  // and leaves them out of the wheel.
+  build: {
+    chunkSizeWarningLimit: 700,
+    sourcemap: 'hidden',
+    rolldownOptions: { output: { sourcemapExcludeSources: true } },
+  },
   test: { include: ['src/**/*.test.ts'] },
 })

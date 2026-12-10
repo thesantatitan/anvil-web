@@ -4,7 +4,16 @@ import { Link } from 'react-router'
 
 import { call, client, type RobotStatus, type Schemas } from '@/api/client'
 import { useEvents, type StreamEvent } from '@/api/stream'
-import { parseBinding, buttonLabel, episodeLabel, episodeOfPath, type EpisodeReplayStatus } from '@/api/teleop'
+import {
+  parseBinding,
+  buttonLabel,
+  episodeLabel,
+  episodeOfPath,
+  engagedHoldingText,
+  holdingText,
+  type EpisodeReplayStatus,
+  type LeaderFollowerStatus,
+} from '@/api/teleop'
 import { CONTROLS, controlLabel } from '@/api/workcell'
 import { ErrorNote } from '@/components/ErrorNote'
 import { useRobotRun } from '@/components/robotRunContext'
@@ -20,6 +29,7 @@ import { Episodes } from './Episodes'
 import { Engage } from './Engage'
 import { GlovesPanel } from './GlovesPanel'
 import type { Glance } from './glance'
+import { armLabel } from '../robot-info/data'
 import { KeyboardDrive } from './KeyboardDrive'
 import { PinAnnotations } from './PinAnnotations'
 import { PolicyStatus } from './RemoteHelp'
@@ -104,7 +114,7 @@ export function TeleopAside({
       {glance.mode?.policy === true && glance.mode.control !== null && <Takeover glance={glance} />}
       {children}
       <Hint glance={glance} />
-      {glance.driver?.kind === 'leader_follower' && <Engage />}
+      {glance.driver?.kind === 'leader_follower' && <Engage holding={engagedHoldingOf(glance)} />}
       <GlovesPanel />
       <ErrorNote error={action.error ?? glance.sessions.error} />
       {glance.recording?.error && <ErrorNote error={new Error(sentence(glance.recording.error))} />}
@@ -121,11 +131,15 @@ const OUTCOMES = [
 ] as const
 
 /** Start recording, one big button; while recording, two in its place that stop it and say how it went, so every
- *  episode stopped by them is labeled and a failed one is kept, and under them a small Discard for one started by
- *  mistake. Its state is the backend's, never this page's. */
+ *  episode stopped by them is labeled and a failed one is kept, a note saying why written with it, and under them a
+ *  small Discard for one started by mistake. Its state is the backend's, never this page's, but for the note being
+ *  typed, which belongs to the episode recording as it was typed and goes with it. */
 function RecordButton({ glance, action }: { glance: Glance; action: ReturnType<typeof useAction> }) {
   const isRecording = glance.recording?.recording === true
   const busy = action.pending !== null
+  const path = glance.recording?.path ?? null
+  const [draft, setDraft] = useState<{ path: string | null; text: string }>({ path: null, text: '' })
+  const note = draft.path === path ? draft.text : ''
   if (isRecording) {
     return (
       <div className="flex shrink-0 flex-col gap-1">
@@ -139,7 +153,11 @@ function RecordButton({ glance, action }: { glance: Glance; action: ReturnType<t
               disabled={busy}
               onClick={() =>
                 action.run(outcome, () =>
-                  call(client.DELETE('/api/v1/recording', { body: { discard: false, outcome } }))
+                  call(
+                    client.DELETE('/api/v1/recording', {
+                      body: { discard: false, outcome, note: note.trim() === '' ? null : note.trim() },
+                    })
+                  )
                 )
               }
             >
@@ -148,6 +166,13 @@ function RecordButton({ glance, action }: { glance: Glance; action: ReturnType<t
             </Button>
           ))}
         </div>
+        <input
+          aria-label="Note"
+          placeholder="Note: why it went as it did (optional)"
+          value={note}
+          onChange={(event) => setDraft({ path, text: event.target.value })}
+          className="h-11 min-w-0 rounded-sm border border-line-strong bg-card px-3 text-[15px] outline-none placeholder:text-subtle focus:border-ink"
+        />
         <DiscardRecording index={episodeOfPath(glance.recording?.path)} action={action} />
       </div>
     )
@@ -248,6 +273,42 @@ const HINTED: [string, string][] = [
   ['take_over', 'take over / hand back'],
 ]
 
+/** An arm's name as the page says it inside a sentence. */
+const armNameIn = (glance: Glance) => (arm: string) => armLabel(glance.saved, arm).toLowerCase()
+
+/** The leader-follower driver's status, `null` while another drives, or while the CAN card is off the bus: every leader
+ * joint is silent then, and its banner says why, so a leader joint out is not said as well. */
+function leaderFollowerOf(glance: Glance): LeaderFollowerStatus | null {
+  if (glance.driver?.kind !== 'leader_follower' || glance.canCard?.lost) return null
+  return glance.driver.status
+}
+
+/** Why followers hold, naming them, `null` while none does. */
+function holdingOf(glance: Glance): string | null {
+  const status = leaderFollowerOf(glance)
+  return status === null ? null : holdingText(status, glance.motors, armNameIn(glance))
+}
+
+/** Which followers hold still while engaged, `null` while every one mirrors. */
+function engagedHoldingOf(glance: Glance): string | null {
+  const status = leaderFollowerOf(glance)
+  return status === null ? null : engagedHoldingText(status, glance.motors, armNameIn(glance))
+}
+
+/** Why the followers hold, while they do. */
+function HoldingNote({ glance }: { glance: Glance }) {
+  const text = holdingOf(glance)
+  if (text === null) return null
+  return (
+    <span
+      role="status"
+      className="block rounded-sm bg-warn-bg px-2 py-1 text-center text-[13px] font-semibold text-warn"
+    >
+      {text}
+    </span>
+  )
+}
+
 /** Under the button: what else starts and stops an episode, as the Quest's bindings have it. */
 function Hint({ glance }: { glance: Glance }) {
   const questConfig = useQuestConfig(glance.mode?.control === 'quest')
@@ -272,7 +333,7 @@ function Hint({ glance }: { glance: Glance }) {
   let text: string
   if (!isUp(glance.robot) || glance.driver === null) return null
   else if (glance.driver.kind === 'episode_replay') text = replayText(glance.driver.status, homeLabel(glance.robot))
-  else if (glance.driver?.kind === 'leader_follower') return null
+  else if (glance.driver?.kind === 'leader_follower') return <HoldingNote glance={glance} />
   else if (glance.mode?.control === 'keyboard') {
     text = glance.robot?.sim
       ? 'The controls over the view and the keys move the arms'
@@ -315,7 +376,7 @@ function undrivenText(glance: Glance): string | null {
     // Switched off on a robot homed, the float hands the arms to the mode's teleop, as Activate would.
     const teleop = CONTROLS.find((control) => control.id === mode.control)?.label
     if (robot.homed && teleop !== undefined) {
-      return `The arms float under the hand. Switch Float off, in Settings › Gains & speeds, to hand them to ${teleop}`
+      return `The arms float under the hand. Switch Float off, in Settings › Gains, to hand them to ${teleop}`
     }
     return `The arms float under the hand. ${back}`
   }

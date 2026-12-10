@@ -8,7 +8,9 @@ import { Dialog, DialogContent } from './ui/Dialog'
 /**
  * Asks for the password of the user the web app runs as, for something it does as root through sudo: the backend hands
  * it to sudo and keeps it nowhere. Stays open, saying why, until `onSubmit` succeeds. `children` says what confirming
- * does; where nothing runs as root, `asksPassword` is false and confirming hands `onSubmit` an empty password.
+ * does. Where `asksPassword` is false it only confirms, handing `onSubmit` no password, and asks for one, with
+ * `description`, once sudo refuses for want of it: a computer anvil-web setup set up runs as root what the page does
+ * without one.
  */
 export function PasswordDialog({
   open,
@@ -28,15 +30,19 @@ export function PasswordDialog({
   asksPassword?: boolean
   confirm: string
   confirming?: string
-  onSubmit: (password: string) => Promise<unknown>
+  onSubmit: (password: string | null) => Promise<unknown>
   onClose: () => void
 }) {
   const [entered, setEntered] = useState('')
   const [refusal, setRefusal] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  // Whether sudo refused for want of a password, which is then asked for.
+  const [required, setRequired] = useState(false)
+  const asks = asksPassword || required
 
   const close = () => {
     setEntered('')
+    setRequired(false)
     setRefusal(null)
     setPending(false)
     onClose()
@@ -44,9 +50,10 @@ export function PasswordDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setPending(true)
-    onSubmit(entered).then(close, (refused: unknown) => {
-      const wrong = refused instanceof ApiError && refused.code === 'wrong_password'
-      setRefusal(wrong ? 'That is not the password.' : errorText(refused))
+    onSubmit(asks ? entered : null).then(close, (refused: unknown) => {
+      const code = refused instanceof ApiError ? refused.code : null
+      if (code === 'password_required' && !asks) setRequired(true)
+      else setRefusal(code === 'wrong_password' ? 'That is not the password.' : errorText(refused))
       setEntered('')
       setPending(false)
     })
@@ -54,10 +61,10 @@ export function PasswordDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
-      <DialogContent title={title} description={description}>
+      <DialogContent title={title} description={asks ? description : undefined}>
         <form onSubmit={submit} className="flex flex-col gap-3 text-[15px]">
           {children}
-          {asksPassword && (
+          {asks && (
             <label className="flex flex-col gap-1.5 text-sm font-semibold">
               Password
               <input
@@ -78,7 +85,7 @@ export function PasswordDialog({
             <Button type="button" variant="quiet" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" variant="dark" disabled={pending || (asksPassword && entered === '')}>
+            <Button type="submit" variant="dark" disabled={pending || (asks && entered === '')}>
               {pending ? confirming : confirm}
             </Button>
           </div>

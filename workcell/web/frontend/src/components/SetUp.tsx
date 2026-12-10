@@ -50,11 +50,11 @@ export function SetUp({ what }: { what: 'quest' | 'ffmpeg' }) {
       </span>
     )
 
-  const install = (password: string) =>
+  const install = (password: string | null) =>
     call(
       client.POST('/api/v1/system/setup/{what}', {
         params: { path: { what } },
-        body: { password: status.needs_password ? password : null },
+        body: { password },
       })
     ).then(setup.reload)
 

@@ -3,6 +3,7 @@ with it, as its dependency, an `AGENTS.md` saying how to work on the box, and th
 `.mcp.json`. What a developer gets from `uv init` and `uv add 'anvil-robotics[sim]==<it>'` by hand, plus what points an
 agent at the docs of that release."""
 
+import getpass
 import json
 import re
 import shutil
@@ -69,7 +70,7 @@ def create(name: str, instructions: Path) -> Project:
 
 
 def _uv(args: list[str], cwd: Path) -> None:
-    uv = service.uv()
+    uv = service.uv(user=getpass.getuser())
     if uv is None:
         raise ApiError(status_code=409, code="no_uv", message=service.NO_UV)
     done = subprocess.run(  # noqa: S603

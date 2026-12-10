@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 import anvil.apps
+import anvil.camera
 import anvil.control
 import anvil.hw
 import anvil.recorder
@@ -28,7 +29,7 @@ from pydantic_core import PydanticCustomError
 from . import config
 from .config import ArmKindGains, ArmPreset, GripperPreset, GripperSettings, TuningProfile
 from .port import MAX_PORT, MIN_PORT
-from .sdk_schemas import KeyboardConfig, ProtectionLimits, QuestConfig
+from .sdk_schemas import CompressSettings, GripperImport, KeyboardConfig, ProtectionLimits, QuestConfig
 
 # On a request field whose type JSON can only state as its value, an enum given as its text or a tuple as an array,
 # which strict parsing refuses as not that type; what such a field holds is parsed strictly still.
@@ -93,6 +94,33 @@ class PresetShape(BaseModel):
     variant: str
     arms: anvil.workcell.ArmCount
     leaders: bool
+
+
+class UploadedEndEffector(BaseModel):
+    """An end effector of the customer's own uploaded from the page, by the name its folder was given from the file
+    uploaded. `imported` is what it reads as: the `gripper` a follower's description carries, on our motor or
+    `{"external": {...}}` the customer's code drives with its CAN IDs empty; the settings its folder `stated` and those
+    `resolved`, its moving `joints`, its `mass_kg`, the joints of its URDF that seat it on the flange and place its tool
+    point, and every `assumptions` entry reading it made. `camera_links` are
+    the links of its URDF a camera rides on. A folder that no longer reads has `error` saying why instead. `wants`,
+    on the upload's own reply alone, says what its URDF could not tell of one meant for our motor, for a form to ask;
+    and `in_use` whether the saved workcell's robot carries it, which keeps it from being removed."""
+
+    name: str
+    imported: GripperImport | None
+    camera_links: list[str]
+    error: str | None
+    wants: str | None
+    in_use: bool
+
+
+class DrawnRobot(BaseModel):
+    """A robot as a page draws it before it is saved: its composed `urdf`, each moving joint of it as `GET
+    /workcell/urdf/joints` gives the saved one's, and each arm's tool frame link, in actuator order."""
+
+    urdf: str
+    joints: list["UrdfJoint"]
+    tcp_links: list[str]
 
 
 class RobotDown(RequestBody):
@@ -312,6 +340,13 @@ class PlacedMount(BaseModel):
     joint: str
 
 
+class Preferences(config.Preferences):
+    """`GET /preferences` and `PATCH /preferences`: the saved preferences, and `position_limits`, which is no
+    preference: every controller holds every joint to its travel, so it is always true and a patch cannot set it."""
+
+    position_limits: Literal[True] = True
+
+
 class ArmFingers(BaseModel):
     """One arm's gripper, `family/vN`, the finger set it carries, `None` for a gripper whose fingers are its own, and
     every set it takes."""
@@ -331,6 +366,57 @@ class Placement(BaseModel):
     mounts: list[PlacedMount]
     fingers: list[ArmFingers]
     nearest_pair: NearestPair | None
+
+
+class JointMotionLimits(BaseModel):
+    """One chain joint's limits: its travel, in the joint's own frame, which its arm's description fixes, and the
+    fastest its target moves, degrees per second. `max_dps` is what the workcell holds, every controller's alike;
+    `default_max_dps` what the arm ships with, none for an arm Anvil ships no description of; and `top_dps` the most it
+    may be set to, the joint's own top speed, none for a joint that states none."""
+
+    name: str
+    min_deg: float
+    max_deg: float
+    max_dps: float
+    default_max_dps: float | None
+    top_dps: float | None
+
+
+class ArmMotionLimits(BaseModel):
+    """One arm's limits: each chain joint's, in chain order, and the fastest its tool frame moves, meters per second,
+    as the workcell holds it and as the arm ships, none for an arm Anvil ships no description of. A leader, moved by
+    hand, has no tool frame a controller moves, and its `tcp_max_mps` limits nothing."""
+
+    arm: str
+    variant: str
+    role: anvil.workcell.Role
+    joints: list[JointMotionLimits]
+    tcp_max_mps: float
+    default_tcp_max_mps: float | None
+
+
+class MotionLimits(BaseModel):
+    """`GET /workcell/limits`: the limits of each arm of the saved workcell's robot, in its order."""
+
+    arms: list[ArmMotionLimits]
+
+
+# A speed a target moves at: more than nothing, and a number.
+type Speed = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+
+class ArmSpeedLimits(RequestBody):
+    """How fast one arm moves: each chain joint's target, degrees per second, in chain order, and its tool frame,
+    meters per second."""
+
+    max_dps: list[Speed]
+    tcp_max_mps: Speed
+
+
+class SpeedLimitsChange(RequestBody):
+    """`PUT /workcell/limits`: how fast each arm of the saved workcell's robot moves, an entry per arm in its order."""
+
+    arms: list[ArmSpeedLimits]
 
 
 class MountChange(RequestBody):
@@ -474,6 +560,31 @@ class ProtectionView(BaseModel):
     shipped: ProtectionLimits
 
 
+class ActivationGuardValues(BaseModel):
+    """An `anvil.control.ActivationGuard`: how far a joint may move on its own as Activate takes the arms up, beyond
+    how far it was asked to, degrees, and for how long after the activation that is watched, seconds."""
+
+    max_deg: float
+    window_s: float
+
+
+class ActivationGuardView(BaseModel):
+    """`GET /activation-guard`: whether each Activate is watched for a joint moving on its own, the guard it is
+    watched with, and the one the SDK ships, which a field patched to `null` goes back to."""
+
+    on: bool
+    guard: ActivationGuardValues
+    shipped: ActivationGuardValues
+
+
+class CompressionView(BaseModel):
+    """`GET /compression`: the settings every compression runs at, and the SDK's defaults, which a field patched to
+    `null` goes back to."""
+
+    settings: CompressSettings
+    defaults: CompressSettings
+
+
 class Driving(StrEnum):
     """Who has the arms while the robot is up: the teleop driver, or the policy."""
 
@@ -529,8 +640,8 @@ class RobotStatus(BaseModel):
     that did not answer when the robot came up with strict start off, which it would otherwise have refused on, and
     `started_with` each warning the readiness check gave of a whole CAN interface as it came up, a motor answering that
     the workcell drives nothing with among them.
-    `position_limits` is whether the controllers hold the arms to their travel, and `collision_avoidance` whether the
-    collision rules act on the arms, each `None` while the robot is down.
+    `position_limits` is whether the controllers hold the arms to their travel, which every one of them does, and
+    `collision_avoidance` whether the collision rules act on the arms, each `None` while the robot is down.
     `keep_out` is how near the arms stand to each of the workcell's keep-out boxes, as the collision stop last
     looked. `collisions` is what the collision stop holds the arms for and each warning a rule gives now, and while a
     homing run plays each hold it passes by, the hold first, then nearest first; empty while nothing is that near or
@@ -576,7 +687,7 @@ class RobotStatus(BaseModel):
     error: str | None = None
     started_despite: list[str] = []
     started_with: list[str] = []
-    position_limits: bool | None = None
+    position_limits: Literal[True] | None = None
     collision_avoidance: bool | None = None
     keep_out: list[KeepOutGap] = []
     collisions: list[NearCollision] = []
@@ -743,14 +854,6 @@ class TunedJoint(RequestBody):
     kd: float
 
 
-class TunedSpeed(RequestBody):
-    """How fast an arm's targets move, as a preset takes it: each chain joint's, degrees per second, and the tool
-    frame's, meters per second; `null` for one the controller states none of."""
-
-    max_dps: list[float] | None
-    tcp_max_mps: float | None
-
-
 class TunedGripper(RequestBody):
     """A gripper's gains and grip assist, as a preset takes them."""
 
@@ -761,15 +864,14 @@ class TunedGripper(RequestBody):
 
 class TunedArm(RequestBody):
     """One arm's tuning as a preset takes it, the parts of a controller's `tuning` entry a preset holds: each chain
-    joint's gains, the speeds, and the gripper's settings, `null` for an arm whose gripper no controller tunes."""
+    joint's gains and the gripper's settings, `null` for an arm whose gripper no controller tunes."""
 
     joints: list[TunedJoint]
-    speed: TunedSpeed
     gripper: TunedGripper | None
 
 
 class ArmPresetCreate(RequestBody):
-    """`POST /tuning/arm-presets`: a preset of `controller`'s arm gains and speeds, those in `tuning`, an entry per arm
+    """`POST /tuning/arm-presets`: a preset of `controller`'s arm gains, those in `tuning`, an entry per arm
     of the workcell's robot in its order, `null` for an arm the controller does not drive; left out, those the
     controller runs now, which needs the robot up."""
 
@@ -779,7 +881,7 @@ class ArmPresetCreate(RequestBody):
 
 
 class ArmPresetPatch(RequestBody):
-    """`PATCH /tuning/arm-presets/{id}`: a new name, and new gains and speeds: those in `tuning`, as `POST` takes them,
+    """`PATCH /tuning/arm-presets/{id}`: a new name, and new gains: those in `tuning`, as `POST` takes them,
     or with `capture` those its controller runs now. Every profile made with it that its controller is on is applied
     again once edited."""
 
@@ -929,6 +1031,21 @@ class KeyboardConfigView(BaseModel):
     actions: list[str]
 
 
+class CameraDevice(RequestBody):
+    """`POST /cameras/devices/relink`: the device, as `GET /cameras/devices` lists it."""
+
+    device: str
+
+
+class UsbControllerRecovery(RequestBody):
+    """`POST /cameras/usb-controller/recover`: the device of the camera whose USB controller died, as its status gives
+    it, and, on a computer not set up to bring one back without it, the password of the user the web app runs as,
+    which sudo asks for; never stored, and never logged."""
+
+    device: str
+    password: str | None = None
+
+
 class CameraControlSet(RequestBody):
     """`PUT /cameras/devices/controls`: one of a device's settings, by the key `GET /cameras/devices/controls` gives it,
     and the value to set it to."""
@@ -941,20 +1058,31 @@ class CameraControlSet(RequestBody):
 class CameraStatus(BaseModel):
     """One open camera: its name in the workcell, what it looks at, its device (`None` in the sim), the mode it streams,
     the lens fitted to it, the frames a second it delivered over the last two seconds (`None` before its first), the
-    frames its driver dropped since it opened, and why it stopped delivering, once it has: unplugged, or its device
-    failed, which `POST /cameras` opens again."""
+    frames it delivered and its driver dropped since it opened, whether it is being opened, new, changed or following
+    the sim's world into another, and why it stopped delivering, once it has: unplugged, or its device failed, which
+    `POST /cameras` opens again. One that failed is said as it failed while it is tried again, not as opening.
+    `usb_link` is the USB link its device came up at as it is now, `unknown` in the sim or with nothing there. Its
+    serial is the camera's own, `anvil.camera.Camera.serial`, the same at any port and link speed; `None` where it has
+    none to give or is not open. `dead_usb_controller` is the PCI address of the USB controller behind its port where
+    the last open found nothing there because the kernel gave that controller up, which
+    `POST /cameras/usb-controller/recover` brings back; `None` otherwise."""
 
     name: str
     role: anvil.workcell.CameraRole
     link: str | None
     device: str | None
+    serial: str | None
     width_px: int
     height_px: int
     fps: int
     lens: anvil.workcell.Lens
     achieved_fps: float | None
+    frames: int
     frames_dropped: int
+    opening: bool
     error: str | None
+    usb_link: anvil.camera.UsbLink
+    dead_usb_controller: str | None
 
 
 class LensFov(BaseModel):
@@ -1360,10 +1488,18 @@ class EpisodeAnnotation(RequestBody):
 class CanCard(BaseModel):
     """The PCIe CAN card the box has, the SUNIX SDC a devbox carries, by its PCI address, and why it is lost where it
     is. A card knocked off the PCIe bus stays enumerated, but its config space reads all ones, or its links' error
-    counters pin at 511 while they still report themselves active, and nothing short of a reboot brings it back."""
+    counters pin at 511 while they still report themselves active. A PCIe reset does not bring it back; cutting its
+    power does, with `POST /system/can-card/recover` or a reboot."""
 
     address: str
     lost: str | None
+
+
+class CanCardRecovery(RequestBody):
+    """`POST /system/can-card/recover`: the password of the user the web app runs as, which sudo asks for; never stored,
+    and never logged."""
+
+    password: str | None = None
 
 
 class SystemInfo(BaseModel):
@@ -1383,7 +1519,8 @@ class SoftwareStatus(BaseModel):
     PyPI, and the newest anvil-robotics the installed anvil-web runs on, each `None` until PyPI answers; whether this
     machine runs a beta, which makes those and the update take betas in; whether an update is running now; what to run
     instead of the Update button, for a web app installed some other way than `uv tool`; whether the update takes the
-    user's password, which it does where the web app is a service; and the last lines of the last update's output."""
+    user's password, which it does where the web app is a service on a machine set up before setup let it update without
+    one; and the last lines of the last update's output."""
 
     installed: str
     sdk: str
@@ -1399,8 +1536,9 @@ class SoftwareStatus(BaseModel):
 
 class SoftwareUpdate(RequestBody):
     """`POST /system/software/update`: the password of the user the web app runs as, which sudo asks for where the web
-    app is a service, never stored and never logged; and whether to install the newest beta, where it is newer than the
-    newest final release, as `anvil-web update --betas` does."""
+    app is a service on a machine set up before setup let it update without one, never stored and never logged; and
+    whether to install the newest beta, where it is newer than the newest final release, as `anvil-web update --betas`
+    does."""
 
     password: str | None = None
     betas: bool = False
@@ -1475,11 +1613,14 @@ class PageEvent(RequestBody):
 
 
 class PageFrame(RequestBody):
-    """One frame of a stack the page's JavaScript was thrown through: the script's URL, the function, its line."""
+    """One frame of a stack the page's JavaScript was thrown through: the script's URL, the function, its line and
+    column, and the debug ID the build stamped the script with, which Sentry finds its source map by."""
 
     file: str
     function: str
     line: int = Field(ge=1)
+    column: int | None = Field(default=None, ge=1)
+    debug_id: str | None = None
 
 
 class PageException(RequestBody):
@@ -1492,9 +1633,11 @@ class PageException(RequestBody):
 
 class PageCrash(RequestBody):
     """`POST /telemetry/errors`: an error the page caught in its own code, as `mechanism` caught it, on the page at
-    `path` in the browser `user_agent` names; `component_stack` the components it was drawing, where React says."""
+    `path` in the browser `user_agent` names; `causes` what it was made from, its cause first, as React wraps an error
+    it recovered from; `component_stack` the components it was drawing, where React says."""
 
     exception: PageException
+    causes: list[PageException] = []
     mechanism: Literal["react", "onerror", "onunhandledrejection"]
     path: str
     user_agent: str
@@ -1567,9 +1710,12 @@ class ErrorCode(StrEnum):
     EXPORTING = "exporting"
     FAILED = "failed"
     GLOVES_NOT_READY = "gloves_not_ready"
+    IN_USE = "in_use"
+    LINKS_HELD = "links_held"
     MOTOR_PROTECTION = "motor_protection"
     NO_BURN_IN = "no_burn_in"
     NO_CAMERAS = "no_cameras"
+    NO_CAN_CARD = "no_can_card"
     NO_DOCS = "no_docs"
     NO_EPISODE = "no_episode"
     NO_KEYBOARD_DRIVER = "no_keyboard_driver"
@@ -1580,6 +1726,7 @@ class ErrorCode(StrEnum):
     NO_SUDO = "no_sudo"
     NO_UV = "no_uv"
     NOT_A_TOOL = "not_a_tool"
+    NOT_DEAD = "not_dead"
     NOT_EXPORTING = "not_exporting"
     NOT_IDLE = "not_idle"
     NOT_INSTALLED = "not_installed"
@@ -1659,13 +1806,17 @@ class ApiError(Exception):
 
 class Event(BaseModel):
     """What happened: `kind` one of phase, fault, driver, settings, recording, lerobot, refused, collision as the
-    collision stop takes hold of the arms and lets them go, and headset for what a headset button did, to an episode or
-    to how the headset drives; `t_ns` on the backend host's CLOCK_MONOTONIC and `at` on its wall clock."""
+    collision stop takes hold of the arms and lets them go, camera for a camera restarted because it came up at USB 2
+    or a USB controller brought back,
+    headset for what a headset button did, to an episode or to how the headset drives, and button for each headset
+    button press, its `fields` the `action` it was bound to as the binding table spells it, `held` (`true` or `false`)
+    and, when the app refused it, `refused`; `t_ns` on the backend host's CLOCK_MONOTONIC and `at` on its wall clock."""
 
     kind: str
     message: str
     t_ns: int
     at: datetime
+    fields: dict[str, str] = Field(default_factory=dict)
 
 
 class LogLine(BaseModel):
@@ -1686,15 +1837,20 @@ class StreamTopic(BaseModel):
 
 class CanLink(BaseModel):
     """One CAN link as the kernel counts it since it came up, and its controller's state (`ERROR-ACTIVE`, `BUS-OFF`)
-    and error counters; `None` where the host does not say, as in a sim. `arm` is the arm the robot drives on it,
-    while it is up; then `present` says whether its adapter is still plugged in, and `replugged` whether it was
+    and error counters; `None` where the host does not say, as in a sim. `up` is whether it is brought up, `bus` what
+    its adapter is plugged into (`usb`, `pci`) and `bitrate` its bits per second. `arm` is the arm the robot drives on
+    it, while it is up; then `present` says whether its adapter is still plugged in, and `replugged` whether it was
     unplugged and plugged back in since, which leaves the robot's drives on it unreached until it comes up again; each
-    `None` where nothing is known of it, as in a sim."""
+    `None` where nothing is known of it, as in a sim. `entered_warning`, `entered_passive` and `entered_bus_off` count
+    the times its controller went into each error state since it came up."""
 
     interface: str
     arm: str | None = None
     present: bool | None = None
     replugged: bool | None = None
+    up: bool | None
+    bus: str | None
+    bitrate: int | None
     state: str | None
     rx_packets: int | None
     tx_packets: int | None
@@ -1704,6 +1860,9 @@ class CanLink(BaseModel):
     tx_dropped: int | None
     rx_error_counter: int | None
     tx_error_counter: int | None
+    entered_warning: int | None
+    entered_passive: int | None
+    entered_bus_off: int | None
 
 
 class SurveyedMotor(BaseModel):
@@ -1758,20 +1917,24 @@ class SurveyedInterface(BaseModel):
 
 class DetectedArm(BaseModel):
     """One arm of a detected workcell, the link it is on and what put it there: its drives' identity `records`, being
-    the `only` link, the link's name (`link_name`), or a `guess` that someone should confirm."""
+    the `only` link, the link's name (`link_name`), or a `guess` that someone should confirm; and `could_be_on`, every
+    link it could be on, those someone chooses between."""
 
     arm: str
     interface: str
     placed_by: Literal["records", "only", "link_name", "guess"]
+    could_be_on: list[str]
 
 
 class DetectedPreset(BaseModel):
     """A shipped workcell the links could be, by preset name, with its arms placed. `records_ignored` where the
-    drives' records made no workcell and the motors alone did."""
+    drives' records made no workcell and the motors alone did; `undriven`, the links with motors none of its arms is
+    on, empty where it is what is plugged in."""
 
     name: str
     records_ignored: bool
     arms: list[DetectedArm]
+    undriven: list[str]
 
 
 class ReachArm(BaseModel):
@@ -1795,16 +1958,27 @@ class UrdfJoint(BaseModel):
     """One moving joint of the robot's URDF and the actuator it follows: `scale * q[actuator] + offset`, of the `state`
     topic's `q`; `arm` and `joint` name that actuator's motor, as `GET /hardware`'s joints do, `tau_max_nm` its model's
     torque full scale, what its `tau` is a share of, and `travel_rad` the actuator's `[lower, upper]` travel, of its
-    `q`. All five are `None` for a joint nothing drives."""
+    `q`. All five are `None` for a joint nothing drives. A joint of an external gripper follows the customer's code
+    instead: `external` numbers it in the `state` topic's `external_q`, and it is `scale * external_q[external] +
+    offset`, `None` for any other joint."""
 
     name: str
     actuator: int | None
+    external: int | None
     scale: float
     offset: float
     arm: str | None
     joint: str | None
     tau_max_nm: float | None
     travel_rad: list[float] | None
+
+
+class ExternalPositions(RequestBody):
+    """`PUT /robot/external/commanded` and `PUT /robot/external/reported`: a position for each of some joints of an
+    external gripper, by its name in the composed URDF, radians or meters for a prismatic one, as
+    `{"right_claw_joint": 0.4}`."""
+
+    q: dict[str, float]
 
 
 class LiveJoint(BaseModel):

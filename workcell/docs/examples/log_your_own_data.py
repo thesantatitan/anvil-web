@@ -61,7 +61,7 @@ with anvil.sim.World(robot=robot) as world:
             recorder.declare(channel=channel)
         for step in range(100):
             # Stamped as the reading is taken, on the clock the episode's timeline is on.
-            taken_ns = time.monotonic_ns()
+            taken_ns = anvil.control.monotonic_ns()
             force = {"f_n": 5.0 + math.sin(step / 10), "torque_nm": 0.1 * math.cos(step / 10)}
             recorder.log(topic=FORCE.topic, message=json.dumps(force).encode(), t_ns=taken_ns)
             recorder.log(

@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, CircleCheck, CircleDashed, CircleX, type LucideIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Check, ChevronDown, CircleCheck, CircleDashed, CircleX, Pencil, type LucideIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 
 import { call, client, type Schemas } from '@/api/client'
 import { episodeLabel } from '@/api/teleop'
@@ -43,10 +43,33 @@ export function EpisodeOutcome({ episode, onChanged }: { episode: Schemas['Episo
   )
 }
 
-/** How a finished episode went, as Inspect heads it: large, with the note saying why, and the menu that relabels it. */
+/**
+ * How a finished episode went, as Inspect heads it: large, with the note saying why, and the menus that write the note
+ * and relabel it, both into its file.
+ */
 export function OutcomeBanner({ episode, onChanged }: { episode: Schemas['Episode']; onChanged: () => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const save = useAction()
   if (episode.outcome === null) return null
   const { label, tone, Icon } = OUTCOMES[episode.outcome]
+  const outcome = episode.outcome
+  const write = () => {
+    const note = (draft ?? '').trim()
+    void save
+      .run('note', () =>
+        call(
+          client.PUT('/api/v1/episodes/{session}/{index}/outcome', {
+            params: { path: { session: episode.session, index: episode.index } },
+            body: { outcome, note: note === '' ? null : note },
+          })
+        )
+      )
+      .then((done) => {
+        if (!done) return
+        setDraft(null)
+        onChanged()
+      })
+  }
   return (
     <div
       className={cn('flex flex-wrap items-center gap-3 rounded-lg px-4 py-3', tone)}
@@ -56,15 +79,46 @@ export function OutcomeBanner({ episode, onChanged }: { episode: Schemas['Episod
       <Icon className="size-6 shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-lg font-semibold">{label}</span>
-        <span className="text-sm text-ink-2">
-          {episode.note ??
-            (episode.relabeled
-              ? 'Relabeled since it was stopped.'
-              : episode.outcome === 'unlabeled'
-                ? 'Not marked Success or Failure.'
-                : 'Marked when it was stopped.')}
-        </span>
+        {draft === null ? (
+          <span className="text-sm text-ink-2">
+            {episode.note ??
+              (episode.relabeled
+                ? 'Relabeled since it was stopped.'
+                : episode.outcome === 'unlabeled'
+                  ? 'Not marked Success or Failure.'
+                  : 'Marked when it was stopped.')}
+          </span>
+        ) : (
+          <input
+            aria-label="Note"
+            placeholder="Why it went as it did"
+            autoFocus
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') write()
+              if (event.key === 'Escape') setDraft(null)
+            }}
+            className="mt-1 h-11 min-w-0 rounded-sm border border-line-strong bg-card px-3 text-[15px] text-ink outline-none placeholder:text-subtle focus:border-ink"
+          />
+        )}
       </span>
+      {draft === null ? (
+        <Button size="sm" onClick={() => setDraft(episode.note ?? '')}>
+          <Pencil />
+          {episode.note === null ? 'Add note' : 'Edit note'}
+        </Button>
+      ) : (
+        <>
+          <Button size="sm" variant="quiet" onClick={() => setDraft(null)}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" disabled={save.pending !== null} onClick={write}>
+            {save.pending !== null && <Spinner />}
+            Save
+          </Button>
+        </>
+      )}
       <OutcomeMenu episode={episode} onChanged={onChanged}>
         {(pending) => (
           <Button size="sm" aria-label={`Change the outcome of episode ${episodeLabel(episode.index)}`}>
@@ -73,6 +127,7 @@ export function OutcomeBanner({ episode, onChanged }: { episode: Schemas['Episod
           </Button>
         )}
       </OutcomeMenu>
+      <ErrorNote error={save.error} className="w-full" />
     </div>
   )
 }

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAction } from '@/lib/useAction'
 
 import { call, client, type RobotStatus, type Schemas } from './client'
+import { summarize } from './findings'
+import type { Motor } from './motors'
 import { stream, useEvents, type StreamEvent } from './stream'
 import { CONTROLS, drivesOf, modeOf, savedWorkcell, type Drives } from './workcell'
 
@@ -48,7 +50,87 @@ export interface QuestStatus {
 
 /** The `driver` topic while the leader-follower driver is attached, after `LeaderFollower.status`. */
 export interface LeaderFollowerStatus {
-  followers: { name: string; lag_rad: number | null }[]
+  /** Each follower, and the actuators of its own leader it holds for: their drives silent, or not enabled. */
+  followers: { name: string; lag_rad: number | null; holding: { unmeasured: number[]; undriven: number[] } }[]
+}
+
+/** Each follower holding for its leader, by its label, with what of its leader is out. */
+function holdingFollowers(
+  status: LeaderFollowerStatus,
+  motors: Motor[],
+  armName: (arm: string) => string
+): { label: string; findings: Parameters<typeof summarize>[0]; arms: boolean }[] {
+  const out = (actuators: number[], detail: string) =>
+    actuators.flatMap((actuator) => {
+      const motor = motors.find((candidate) => candidate.actuator === actuator)
+      return motor === undefined
+        ? []
+        : [{ subject: `${armName(motor.arm)} ${motor.joint}`, detail, arm: armName(motor.arm), joint: motor.joint }]
+    })
+  return status.followers.flatMap(({ name, holding }) => {
+    const findings = [...out(holding.unmeasured, 'not answering'), ...out(holding.undriven, 'not enabled')]
+    if (findings.length === 0) return []
+    return [{ label: armName(name), findings, arms: findings.some((finding) => finding.joint !== 'gripper') }]
+  })
+}
+
+/** "the left follower", or "the left and right followers", from each follower's label. */
+function theFollowers(labels: string[]): string {
+  if (labels.length === 1) return `the ${labels[0]}`
+  const sides = labels.map((label) => label.replace(/ follower$/, ''))
+  return `the ${sides.slice(0, -1).join(', ')} and ${sides[sides.length - 1]} followers`
+}
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/**
+ * Why followers hold, in a sentence naming them, or `null` while none does. A leader joint out holds only the
+ * follower copying that leader; a handle out holds only its follower's gripper, and says so.
+ */
+export function holdingText(
+  status: LeaderFollowerStatus,
+  motors: Motor[],
+  armName: (arm: string) => string
+): string | null {
+  const holding = holdingFollowers(status, motors, armName)
+  if (holding.length === 0) return null
+  const arms = holding.filter((follower) => follower.arms)
+  const named = arms.length > 0 ? arms : holding
+  const who = capitalized(theFollowers(named.map((follower) => follower.label)))
+  const one = named.length === 1
+  const [what, part] =
+    arms.length > 0
+      ? [
+          `${who} ${one ? 'is' : 'are'} holding still because ${one ? 'its leader joint is' : 'their leader joints are'} out`,
+          'leader',
+        ]
+      : [
+          `${who}${one ? "'s gripper is" : "' grippers are"} holding still because ${one ? 'its leader handle is' : 'their leader handles are'} out`,
+          'handle',
+        ]
+  const findings = holding.flatMap((follower) => follower.findings)
+  const check = one ? `that ${part}'s power and cable` : `those ${part}s' power and cables`
+  return `${what}. ${summarize(findings).join('; ')}. Check ${check}, then Deactivate and Activate.`
+}
+
+/**
+ * While engaged, which followers hold still for a leader joint and that the rest mirror, or `null` while every one
+ * mirrors. A handle out holds no arm, so it is not said here.
+ */
+export function engagedHoldingText(
+  status: LeaderFollowerStatus,
+  motors: Motor[],
+  armName: (arm: string) => string
+): string | null {
+  const labels = holdingFollowers(status, motors, armName)
+    .filter((follower) => follower.arms)
+    .map((follower) => follower.label)
+  if (labels.length === 0) return null
+  const one = labels.length === 1
+  const held = `Engaged, but ${theFollowers(labels)} ${one ? 'holds' : 'hold'} still until ${one ? "its leader's" : "their leaders'"} joints answer`
+  const others = status.followers.length - labels.length
+  if (others === 0) return `${held}.`
+  return `${held}; ${others === 1 ? 'the other mirrors its leader' : 'the others mirror their leaders'}.`
 }
 
 /** One arm as the keyboard driver reports it, after `anvil_web.drivers.keyboard.Keyboard.status`. */
@@ -275,7 +357,7 @@ function nextPhase(ms: number): Promise<void> {
 }
 
 /** The robot once `done` says it is, failing on a fault or once it has waited too long. */
-async function robotWhen(done: (robot: RobotStatus) => boolean, what: string): Promise<RobotStatus> {
+export async function robotWhen(done: (robot: RobotStatus) => boolean, what: string): Promise<RobotStatus> {
   const deadline = Date.now() + SETTLE_TIMEOUT_MS
   for (;;) {
     const changed = nextPhase(POLL_MS)

@@ -132,7 +132,8 @@ def test_the_page_is_opened_at_the_wifi_address_before_a_cable_and_never_a_tunne
 
 def test_preferences_that_are_not_json_are_set_aside_by_the_next_save_and_the_defaults_hold(client: TestClient) -> None:
     config.PREFERENCES_PATH.write_text('{"driver": "quest", "strict_')
-    assert client.get("/api/v1/preferences").json() == config.Preferences().model_dump(mode="json")
+    defaults = config.Preferences().model_dump(mode="json") | {"position_limits": True}
+    assert client.get("/api/v1/preferences").json() == defaults
     assert config.PREFERENCES_PATH.read_text() == '{"driver": "quest", "strict_', "a read leaves the file"
     patched = client.patch("/api/v1/preferences", json={"strict_start": False})
     assert patched.status_code == 200, patched.text
@@ -197,12 +198,14 @@ def changed_preferences() -> config.Preferences:
     driver and its options, who drives and DAgger with a policy, where episodes go, the features an export to LeRobot
     was last given and the session pinned, the setup guide's progress, the Quest's configuration, its axis locks, an arm
     floating once let go, and a button that stops an episode as a failure among it, and the keyboard's each edited, the
-    force feedback turned on, the motor protection's levels changed, the robot's start and limits, a collision rule and
+    force feedback turned on, the motor protection's levels changed, the robot's start, the activation guard turned off
+    with its limits changed, a collision rule and
     a keep-out box's, a slower gain slew, a tuning profile, its presets each holding an arm tuned apart, a shipped
-    profile deleted, an annotation, the live view and its port, the alpha features, a glove's calibration, the 3D view's
-    overlays, coordinate frames and camera views, the cameras kept to the box, the health window, the shares of frames
-    lost the header and an episode are held to, and the sim's scene. A version 5 file holds the first of those, up to
-    the annotation, but for the arms tuned apart."""
+    profile deleted, an annotation, the compression settings, the live view and its port, the alpha features, a glove's
+    calibration, the 3D view's overlays, coordinate frames and camera views, the cameras kept to the box, the restart of
+    a camera at USB 2 before it opens and the rebind of a dead USB controller turned off, the health window, the shares
+    of frames lost the header and an episode are held to, and the sim's scene. A version 5 file holds the first of
+    those, up to the annotation, but for the arms tuned apart."""
     quest_config = anvil.apps.QuestConfig.shipped(family="openyam")
     quest_config.position_scale = 1.7
     quest_config.axis_lock = ["world:z", "gripper:z"]
@@ -242,7 +245,7 @@ def changed_preferences() -> config.Preferences:
             "torque": {"levels": [{"share": 0.45, "for_s": 1.5, "action": "park"}], "clear_share": 0.1},
         },
         strict_start=False,
-        position_limits=False,
+        activation_guard=config.ActivationGuardSetting(on=False, max_deg=12.5, window_s=4.5),
         self_collision=config.CollisionRule(action=config.CollisionAction.WARN, margin_m=0.03),
         keep_out_rules={
             "table": config.CollisionRule(
@@ -289,6 +292,7 @@ def changed_preferences() -> config.Preferences:
             presets=[config.AnnotationPreset(id=1, key="phase", value="grasp")], next_id=2
         ),
         auto_compress=True,
+        compression={"crf": 18, "preset": "slow", "keyframe_interval_s": 0.5},
         foxglove_live=True,
         foxglove_live_port=9123,
         collision_avoidance=True,
@@ -301,6 +305,8 @@ def changed_preferences() -> config.Preferences:
             preset=config.FramePreset.CUSTOM, custom=["left_tcp", "world"], names=True, name_size_px=14
         ),
         cameras_on_box_only=True,
+        restart_usb2_cameras=False,
+        recover_usb_controllers=False,
         health_window=config.HealthWindow.LAST_10_S,
         health_lost_pct=12.5,
         episode_lost_pct=7.5,
@@ -383,8 +389,10 @@ def test_a_quest_protection_or_driver_value_a_check_now_refuses_reads_as_the_shi
 
 
 def _shape(text: str) -> dict[str, object]:
-    """A preferences file's fields but the release that saved it, which is no part of its shape."""
-    return {name: value for name, value in json.loads(text).items() if name != config.SAVED_BY_KEY}
+    """A preferences file's fields but the release that saved it, which is no part of its shape, and with its paths'
+    separators as Linux saves them: the only backslashes Windows saves there are its separators."""
+    fields = json.loads(text.replace("\\\\", "/"))
+    return {name: value for name, value in fields.items() if name != config.SAVED_BY_KEY}
 
 
 def test_the_newest_preferences_file_is_what_this_release_saves() -> None:

@@ -1,0 +1,282 @@
+{
+  "version": 3,
+  "saved_by": "anvil-web 2.1.0",
+  "driver": "quest",
+  "options": {
+    "arm": "left"
+  },
+  "drives": "both",
+  "dagger": true,
+  "sim_scene": "fruit_bowl",
+  "episodes_root": "/data/anvil-episodes",
+  "lerobot_features": [
+    {
+      "kind": "vector",
+      "key": "observation.state",
+      "sources": [
+        {
+          "kind": "measured_joints"
+        },
+        {
+          "kind": "fields",
+          "topic": "/wrist/ft",
+          "paths": [
+            "force.x"
+          ],
+          "max_age_ns": 50000000
+        }
+      ]
+    },
+    {
+      "kind": "video",
+      "key": "observation.images.hand",
+      "camera": "wrist"
+    }
+  ],
+  "pinned_session": "picks",
+  "setup_guide": {
+    "completed": [
+      "arms",
+      "cameras"
+    ]
+  },
+  "quest_configs": {
+    "openyam": {
+      "position_scale": 1.7,
+      "float_released": true,
+      "axis_lock": [
+        "world:z",
+        "gripper:z"
+      ],
+      "bindings": {
+        "left_thumbstick": "scale:0.8",
+        "left_y": "rehome",
+        "right_a": "toggle_axis_lock:left",
+        "right_b": "record_stop:failure",
+        "right_thumbstick": "scale:1.25"
+      }
+    }
+  },
+  "keyboard_config": {
+    "speed_mps": 0.17
+  },
+  "force_feedback": {
+    "enabled": true
+  },
+  "motor_protection": {
+    "temperature": {
+      "levels": [
+        {
+          "below_cutoff_c": 12.5,
+          "action": "disable"
+        }
+      ],
+      "clear_c": 7.5
+    },
+    "torque": {
+      "levels": [
+        {
+          "share": 0.45,
+          "for_s": 1.5,
+          "action": "park"
+        }
+      ],
+      "clear_share": 0.1
+    }
+  },
+  "strict_start": false,
+  "self_collision": {
+    "action": "warn",
+    "margin_m": 0.03
+  },
+  "keep_out_rules": {
+    "table": {
+      "action": "warn",
+      "margin_m": 0.025,
+      "color": "#aa3300",
+      "group": "bench"
+    }
+  },
+  "gain_slew_s": 2.5,
+  "tuning": {
+    "profiles": [
+      {
+        "id": 2,
+        "name": "soft",
+        "controller": "joint",
+        "arm_preset": 1,
+        "gripper_preset": 3
+      }
+    ],
+    "arm_presets": [
+      {
+        "id": 1,
+        "name": "soft",
+        "controller": "joint",
+        "arms": [
+          {
+            "variant": "openyam/v2",
+            "role": "follower",
+            "joints": [
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 20.0,
+                "kd": 1.0
+              }
+            ]
+          },
+          {
+            "variant": "openyam/v2",
+            "role": "follower",
+            "arm": "right",
+            "joints": [
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              },
+              {
+                "kp": 10.0,
+                "kd": 1.0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "gripper_presets": [
+      {
+        "kp": 0.1,
+        "kd": 0.05,
+        "assist": {
+          "max_torque_nm": 0.5
+        },
+        "id": 3,
+        "name": "gentle",
+        "gripper": "anvil-gripper/v1",
+        "arms": {
+          "right": {
+            "kp": 0.1,
+            "kd": 0.05,
+            "assist": {
+              "max_torque_nm": 0.8
+            }
+          }
+        }
+      }
+    ],
+    "next_id": 4,
+    "active": {
+      "joint": 2
+    },
+    "shipped_deleted": [
+      4143919538
+    ]
+  },
+  "annotation_presets": {
+    "presets": [
+      {
+        "id": 1,
+        "key": "phase",
+        "value": "grasp"
+      }
+    ],
+    "next_id": 2
+  },
+  "auto_compress": true,
+  "compression": {
+    "crf": 18,
+    "preset": "slow",
+    "keyframe_interval_s": 0.5
+  },
+  "foxglove_live": true,
+  "foxglove_live_port": 9123,
+  "collision_avoidance": true,
+  "udcap_gloves": true,
+  "glove_calibrations": {
+    "left": {
+      "flat": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "bent": [
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9,
+        0.9
+      ]
+    }
+  },
+  "view_reach_envelope": true,
+  "view_tint": "temperature",
+  "view_frustums": {
+    "head": false
+  },
+  "view_frames": {
+    "names": true,
+    "preset": "custom",
+    "custom": [
+      "left_tcp",
+      "world"
+    ],
+    "name_size_px": 14.0
+  },
+  "cameras_on_box_only": true,
+  "restart_usb2_cameras": false,
+  "recover_usb_controllers": false,
+  "health_window": "10s",
+  "health_lost_pct": 12.5,
+  "episode_lost_pct": 7.5
+}

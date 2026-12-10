@@ -3,8 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { call, client, type Schemas } from './client'
 import { useEvents, type StreamEvent } from './stream'
 
-/** Where each copy of the workcell's unit stands and which fingers each arm carries, as `GET /workcell/placement`
- * gives it. */
+/** Where each copy of the workcell's unit stands, as `GET /workcell/placement` gives it. */
 export type Placement = Schemas['Placement']
 export type PlacedMount = Schemas['PlacedMount']
 /** A mount moved as the page moves it: every field of it stated. */
@@ -70,16 +69,5 @@ export function usePlacement() {
     [save]
   )
 
-  const swapFingers = useCallback(
-    (arm: string, fingers: string) => {
-      setPlacement(
-        (shown) =>
-          shown && { ...shown, fingers: shown.fingers.map((held) => (held.arm === arm ? { ...held, fingers } : held)) }
-      )
-      save({ mounts: [], fingers: { [arm]: fingers } })
-    },
-    [save]
-  )
-
-  return { placement, error, move, swapFingers }
+  return { placement, error, move }
 }

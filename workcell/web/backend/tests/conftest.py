@@ -7,15 +7,17 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+# A test run records no telemetry: what it does is nobody's use of the product, and its panics are its own to report.
+# Set before `anvil` is imported, since each library installs telemetry as it loads.
+os.environ["ANVIL_TELEMETRY"] = "0"
+
+import anvil.camera
 import anvil.hw
 import anvil.recorder
 import anvil.sim
 import anvil.workcell
 import pytest
 from fastapi.testclient import TestClient
-
-# A test run records no telemetry: what it does is nobody's use of the product, and its panics are its own to report.
-os.environ["ANVIL_TELEMETRY"] = "0"
 
 # The workcell the tests save: the smallest the sim runs, one arm.
 PRESET = "OPENYAM_V1_SINGLE"
@@ -32,7 +34,8 @@ def pytest_configure(config: pytest.Config) -> None:
     """A home of the run's own, set before anything reads it, so nothing here touches the machine's saved workcell; and
     the sim's world closed as the run ends, kept across the tests until then so each does not start one."""
     home = tempfile.mkdtemp(prefix="anvil-web-home-")
-    os.environ["HOME"] = home
+    # Where Python and Rust read the home from: HOME, and on Windows USERPROFILE.
+    os.environ["HOME"] = os.environ["USERPROFILE"] = home
     config.add_cleanup(lambda: shutil.rmtree(home, ignore_errors=True))
     from anvil_web import config as settings  # noqa: PLC0415  imported once the home above is in place
 
@@ -41,22 +44,39 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
-    """The app with `PRESET` saved as the workcell and fresh preferences recording under the test's own directory, the
-    sim chosen. Leaving the block runs the app's shutdown, bringing the robot down whatever a test left it as."""
+    """The app with `PRESET` saved as the workcell and fresh preferences recording and exporting under the test's own
+    directory, the sim chosen. Leaving the block runs the app's shutdown, bringing the robot down whatever a test left
+    it as."""
     from anvil_web import app, config  # noqa: PLC0415  imported once the home above is in place
 
     anvil.workcell.WorkcellConfig.presets()[PRESET].save(path=config.WORKCELL_PATH)
-    config.update_preferences(change=lambda _: config.Preferences(episodes_root=tmp_path / "episodes", sim=True))
+    config.update_preferences(
+        change=lambda _: config.Preferences(
+            episodes_root=tmp_path / "episodes", lerobot_exports_root=tmp_path / "lerobot-exports", sim=True
+        )
+    )
     with TestClient(app=app.app) as test_client:
         yield test_client
 
 
+@pytest.fixture(autouse=True)
+def _a_host_that_drives_the_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every host taken for one that drives the arms, cameras and hands, as Linux is, so the routes that reach them run
+    against the tests' stand-ins anywhere; a test of a host that cannot says so itself."""
+    monkeypatch.setattr(anvil.hw, "host_unsupported", lambda: None)
+    monkeypatch.setattr(anvil.camera, "host_unsupported", lambda: None)
+    monkeypatch.setattr(anvil.hw.RealHand, "host_unsupported", lambda: None)
+
+
 class HeldCompression:
     """Stands in for `anvil.recorder.Compression` as one of many minutes: it runs until canceled, and each made is kept
-    in `made`."""
+    in `made`, with the settings it was made with."""
 
-    def __init__(self, path: Path, made: list["HeldCompression"]) -> None:
+    def __init__(
+        self, path: Path, made: list["HeldCompression"], crf: int, preset: str, keyframe_interval_s: float
+    ) -> None:
         self.path = path
+        self.settings = (crf, preset, keyframe_interval_s)
         self.canceled = threading.Event()
         made.append(self)
 

@@ -16,7 +16,7 @@ import shutil
 import struct
 import threading
 import time
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -78,6 +78,9 @@ class Recording:
         # Held while the stats are read and while a stop frees the recorder they are read from, so a read never makes
         # a stop busy.
         self._stats_lock = threading.Lock()
+        # Held while an event is written, and while an episode opens with who drives the arms, read under it: a change
+        # of hands is then written after the opening events, or read by them.
+        self._events_lock = threading.Lock()
         self.recorder: anvil.recorder.Recorder | None = None
         self.session: anvil.recorder.Session | None = None
         self.started_at: datetime | None = None
@@ -127,7 +130,7 @@ class Recording:
         name: str | None,
         task: str | None,
         operator: str | None,
-        drivers: Sequence[tuple[str, Mapping[str, str]]],
+        drivers: Callable[[], Sequence[tuple[str, Mapping[str, str]]]],
         readiness: anvil.hw.Report | None,
     ) -> anvil.recorder.Session:
         """Starts the next episode of the session `name` under `root`, else of the pinned one, else of a new one, which
@@ -254,7 +257,7 @@ class Recording:
         runtime: anvil.control.Runtime,
         root: Path,
         session: anvil.recorder.Session,
-        drivers: Sequence[tuple[str, Mapping[str, str]]],
+        drivers: Callable[[], Sequence[tuple[str, Mapping[str, str]]]],
         readiness: anvil.hw.Report | None,
     ) -> None:
         try:
@@ -262,16 +265,17 @@ class Recording:
             cameras, unopened = self._cameras.hold_for_episode()
             recorder = anvil.recorder.Recorder(workcell=workcell, runtime=runtime, cameras=cameras, readiness=readiness)
             recorder.start(session=session)
-            # Who drives the arms as the episode opens, each an event of its kind; a driver or a policy attached or
-            # detached after, or a switch between the two, says so itself.
-            for kind, fields in drivers:
-                recorder.event(source=SOURCE, kind=kind, fields=fields)
             self.started_at = datetime.now(tz=UTC)
             self._started_s = time.monotonic()
             config.RECORDING_MARKER_PATH.write_text(str(recorder.path))
             self._stopped = threading.Event()
             self._declared = {}
-            self.recorder = recorder
+            # Who drives the arms as the episode opens, each an event of its kind, read as `event` starts writing into
+            # it; a driver or a policy attached or detached after, or a switch between the two, says so itself.
+            with self._events_lock:
+                self.recorder = recorder
+                for kind, fields in drivers():
+                    recorder.event(source=SOURCE, kind=kind, fields=fields)
             threading.Thread(
                 target=self._watch_disk, kwargs={"root": root, "stopped": self._stopped}, name="disk", daemon=True
             ).start()
@@ -389,12 +393,13 @@ class Recording:
     def event(self, kind: str, fields: Mapping[str, str] | None = None) -> None:
         """Writes an event of the web app's into the episode being recorded, if one is: something the loop cannot know,
         such as an e-stop."""
-        recorder = self.recorder
-        if recorder is None or not recorder.recording():
-            return
-        # A stop on another thread may win the race; the episode it was for is closed by then.
-        with contextlib.suppress(RuntimeError):
-            recorder.event(source=SOURCE, kind=kind, fields=fields)
+        with self._events_lock:
+            recorder = self.recorder
+            if recorder is None or not recorder.recording():
+                return
+            # A stop on another thread may win the race; the episode it was for is closed by then.
+            with contextlib.suppress(RuntimeError):
+                recorder.event(source=SOURCE, kind=kind, fields=fields)
 
     def declare(self, channel: anvil.recorder.Channel) -> None:
         """Declares `channel`, one of a driver's or a client's own, into every episode from now on: into the one being
@@ -426,7 +431,7 @@ class Recording:
             if self._declared.get(topic) is not channel:
                 recorder.declare(channel=channel)
                 self._declared[topic] = channel
-            recorder.log(topic=topic, message=message, t_ns=time.monotonic_ns() if t_ns is None else t_ns)
+            recorder.log(topic=topic, message=message, t_ns=anvil.control.monotonic_ns() if t_ns is None else t_ns)
 
     def _take(self) -> None:
         if not self._lock.acquire(blocking=False):

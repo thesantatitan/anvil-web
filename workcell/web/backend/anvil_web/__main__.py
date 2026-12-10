@@ -95,6 +95,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "serve":
         port = args.port if args.port is not None else saved_port(home=Path.home())
+        # Before the app starts, which takes its time and says nothing of why the port could not be had.
+        if not service.free(host=args.host, port=port):
+            parser.exit(status=1, message=f"{_taken(port=port)}\n")
         _serve(host=args.host, port=port, sim_server=args.sim_server)
     elif args.command == "setup":
         service.setup(user=args.user, force=args.force)
@@ -103,7 +106,7 @@ def main() -> None:
     elif args.command == "setup-gpu":
         os.execv(sys.executable, [sys.executable, "-m", "anvil", "setup-gpu"])  # noqa: S606
     elif args.command == "update":
-        uv = args.uv or service.uv()
+        uv = args.uv or service.uv(user=args.user)
         if uv is None:
             parser.exit(status=1, message=f"{service.NO_UV}\n")
         service.update(version=args.version, user=args.user, uv_path=uv, force=args.force, betas=args.betas)
@@ -115,6 +118,20 @@ def main() -> None:
         errors.exited()
     else:
         parser.print_help()
+
+
+def _taken(port: int) -> str:
+    """Why `anvil-web serve` cannot listen on `port`, and what to do instead."""
+    if (
+        not service.running_as_service()
+        and port == saved_port(home=Path.home())
+        and service.unit_active(unit=service.UNIT)
+    ):
+        return (
+            f"the web app already runs as the {service.UNIT} on port {port}: open http://localhost:{port}, or stop it "
+            f"with `sudo systemctl stop {service.UNIT}` to serve it by hand"
+        )
+    return f"port {port} is already taken, by another anvil-web or another program; serve on another with --port"
 
 
 def _serve(host: str, port: int, sim_server: str | None) -> None:

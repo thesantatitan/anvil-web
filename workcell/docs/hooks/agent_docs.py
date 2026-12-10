@@ -18,5 +18,5 @@ def on_post_build(config: MkDocsConfig) -> None:
     if site_url:
         for path in [*site.rglob("*.md"), *(site / index for index in INDEXES)]:
             root = "../" * (len(path.relative_to(site).parts) - 1)
-            path.write_text(path.read_text().replace(site_url, root))
+            path.write_bytes(path.read_bytes().replace(site_url.encode(), root.encode()))
     shutil.copyfile(src=INSTRUCTIONS, dst=site / INSTRUCTIONS.name)

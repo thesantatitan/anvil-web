@@ -25,12 +25,10 @@ def _restart(client: TestClient) -> None:
 
 
 def _softened(at_up: dict) -> dict:
-    """`at_up` with the first joint's kp and speed halved, the tool frame slowed and the grip assist eased: what an arm
-    preset and a gripper preset hold."""
+    """`at_up` with the first joint's kp halved and the grip assist eased: what an arm preset and a gripper preset
+    hold."""
     soft = copy.deepcopy(at_up)
     soft["tuning"][0]["joints"][0]["kp"] = at_up["tuning"][0]["joints"][0]["kp"] / 2
-    soft["tuning"][0]["speed"]["max_dps"][0] = at_up["tuning"][0]["speed"]["max_dps"][0] / 2
-    soft["tuning"][0]["speed"]["tcp_max_mps"] = 0.5
     soft["tuning"][0]["gripper"]["assist"]["max_torque_nm"] = 0.5
     return soft
 
@@ -84,12 +82,9 @@ def test_a_profile_is_made_of_presets_switched_to_and_kept_for_the_next_robot_up
             "role": "follower",
             "arm": None,
             "joints": [
-                {"kp": joint["kp"], "kd": joint["kd"], "max_dps": max_dps}
-                for joint, max_dps in zip(
-                    soft["tuning"][0]["joints"], soft["tuning"][0]["speed"]["max_dps"], strict=True
-                )
+                {"kp": joint["kp"], "kd": joint["kd"], "max_dps": None} for joint in soft["tuning"][0]["joints"]
             ],
-            "tcp_max_mps": 0.5,
+            "tcp_max_mps": None,
         }
     ]
     assert (gripper_preset["name"], gripper_preset["gripper"], gripper_preset["fits"]) == (
@@ -259,7 +254,6 @@ def test_a_preset_takes_a_tuning_given_and_calibration_is_saved_apart(client: Te
     arm = retuned["tuning"][0]
     given = {
         "joints": [{"kp": joint["kp"], "kd": joint["kd"]} for joint in arm["joints"]],
-        "speed": arm["speed"],
         "gripper": {field: arm["gripper"][field] for field in ("kp", "kd", "assist")},
     }
     made = client.post(ARM_PRESETS, json={"name": "given", "controller": "joint", "tuning": [given]})

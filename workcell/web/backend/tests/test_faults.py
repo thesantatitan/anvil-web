@@ -3,6 +3,7 @@ never fault, so the snapshot here is a stand-in carrying what a real one reads."
 
 from types import SimpleNamespace
 
+import anvil.control
 import pytest
 
 from anvil_web import robot as robot_module
@@ -80,3 +81,18 @@ def test_a_drive_that_stops_answering_is_named_by_the_failed_robot(monkeypatch: 
     assert robot.snapshot() is SNAPSHOT
     assert robot.phase == Phase.FAILED
     assert [fault.joint for fault in robot.status().faults] == ["joint_2", "gripper"]
+
+
+def test_a_joint_the_activation_guard_caught_fails_the_robot_naming_it() -> None:
+    """The loop has already let the arms go limp; the robot leaves `up` for `failed`, saying which joint and how far."""
+    told = SimpleNamespace(event=lambda **_: None)
+    robot = robot_module.Robot(recording=told, live=None, hub=told, headset=None)
+    robot.phase = Phase.UP
+    trip = anvil.control.ActivationTrip(
+        actuator=1, moved_deg=25.0, commanded_deg=2.0, max_deg=10.0, after_s=0.25, t_ns=0
+    )
+    robot.loop = _loop(runtime=SimpleNamespace(latest=lambda: SNAPSHOT, activation_trip=lambda: trip))
+    robot.snapshot()
+    assert robot.phase == Phase.FAILED
+    assert robot.error is not None
+    assert robot.error.startswith("left joint_2 moved 23° on its own 0.25 s after Activate, past the 10°")

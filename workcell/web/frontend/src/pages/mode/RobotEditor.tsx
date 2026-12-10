@@ -13,7 +13,16 @@ import { Button } from '@/components/ui/Button'
 
 import { ArmMap } from './ArmMap'
 import { CanReading } from './CanReading'
-import { armLinks, assignAndInfer, confirmGuesses, placedArms, savedEdits, type Edits } from './armLinks'
+import {
+  armLinks,
+  assignAndInfer,
+  confirmGuesses,
+  placedArms,
+  ruleOut,
+  savedEdits,
+  UNMATCHED,
+  type Matching,
+} from './armLinks'
 import { ControlOptions, RobotOptions, SourceOptions } from './ModePicker'
 import { ProofOfLife } from './ProofOfLife'
 import { armsAlive } from './armsAlive'
@@ -168,18 +177,25 @@ export function RobotEditor({
   )
 }
 
-/** The saved mode where the survey found it among what the ports could be, else the first preset it found. */
+/** The presets the survey found the ports could be, those driving every port with motors only where `pluggedIn`. */
+function foundPresets(hardware: HardwareReport | null, presets: Preset[] | null, pluggedIn: boolean): Preset[] {
+  return (hardware?.presets ?? [])
+    .filter((detected) => !pluggedIn || detected.undriven.length === 0)
+    .flatMap((detected) => presets?.find((preset) => preset.name === detected.name) ?? [])
+}
+
+/** The saved mode where the survey found the ports could drive it, as the followers of a leader and follower pair drive
+ * the Quest's, else the first preset driving every port. */
 function detectedMode(hardware: HardwareReport, presets: Preset[], saved: Mode | null) {
-  const found = (hardware.presets ?? []).flatMap(
-    (detected) => presets.find((preset) => preset.name === detected.name) ?? []
-  )
   if (
     saved &&
-    found.some((preset) => preset.mode.robot === saved.robot && preset.mode.control === presetControl(saved.control))
+    foundPresets(hardware, presets, false).some(
+      (preset) => preset.mode.robot === saved.robot && preset.mode.control === presetControl(saved.control)
+    )
   ) {
     return { robot: saved.robot, control: saved.control, policy: saved.policy }
   }
-  const first = found[0]
+  const first = foundPresets(hardware, presets, true)[0]
   return first ? { robot: first.mode.robot, control: first.mode.control } : null
 }
 
@@ -221,15 +237,16 @@ function Choice({
   const detectedSim = detectedSimOf(hardware)
   const isSaved = (preset: Preset) =>
     mode !== null && preset.mode.robot === mode.robot && preset.mode.control === presetControl(mode.control)
-  // Someone's choices of port, by preset and then arm; the saved workcell's are where it starts.
-  const [edits, setEdits] = useState<Record<string, Edits>>({})
-  const editsOf = (preset: Preset) =>
-    edits[preset.name] ?? (saved && hardware && isSaved(preset) ? savedEdits(preset.name, saved, hardware) : {})
-  const linksOf = (preset: Preset) => (hardware ? armLinks(preset.name, preset.wire, hardware, editsOf(preset)) : [])
-  // The arms someone has put on their ports, by preset, and the port lit up to tell which arm it is.
-  const [said, setSaid] = useState<Record<string, string[]>>({})
+  // Someone's matching of arms to ports, by preset, over where the saved workcell has them, and the port lit up to tell
+  // which arm it is.
+  const [matching, setMatching] = useState<Record<string, Matching>>({})
+  const matchingOf = (preset: Preset) => matching[preset.name] ?? UNMATCHED
   const [lit, setLit] = useState<string | null>(null)
-  const saidOf = (preset: Preset) => said[preset.name] ?? []
+  const linksOf = (preset: Preset) => {
+    if (!hardware) return []
+    const savedLinks = saved && isSaved(preset) ? savedEdits(preset.name, saved, hardware) : {}
+    return armLinks(preset.name, preset.wire, hardware, savedLinks, matchingOf(preset))
+  }
   const ports = (hardware?.interfaces ?? []).filter((port) => port.motors.length > 0).map((port) => port.interface)
   const choice = useModeChoice({
     current: mode,
@@ -275,18 +292,25 @@ function Choice({
   // On the hardware, the arms are matched to the ports surveyed whatever the survey made of them: someone may change it.
   const mapped = preset !== undefined && hardware?.source === 'probe' && !choice.sim
 
-  /** Puts `arm` on `port`, said by someone, and the last arm on the last port once only one of each is left. */
-  function assignArm(chosen: Preset, arm: string, port: string) {
-    const nextEdits = assignAndInfer(links, editsOf(chosen), saidOf(chosen), ports, arm, port)
-    setEdits((all) => ({ ...all, [chosen.name]: nextEdits }))
-    setSaid((all) => ({ ...all, [chosen.name]: [...saidOf(chosen).filter((name) => name !== arm), arm] }))
+  /** Puts `arm` on `port`, said by someone, and each arm left with one port it could be on there: returns the port to
+   * ask about next, `null` for none. */
+  function assignArm(chosen: Preset, arm: string, port: string): string | null {
+    const { matching: matched, next } = assignAndInfer(links, matchingOf(chosen), ports, arm, port)
+    setMatching((all) => ({ ...all, [chosen.name]: matched }))
+    return next
+  }
+
+  /** Says `port` carries none of the arms, moving any shown there off it: returns the port to ask about next, `null`
+   * for none. */
+  function ruleOutPort(chosen: Preset, port: string): string | null {
+    const { matching: matched, next } = ruleOut(links, matchingOf(chosen), ports, port)
+    setMatching((all) => ({ ...all, [chosen.name]: matched }))
+    return next
   }
 
   /** Keeps every arm the survey only guessed where it is, said by someone. */
   function confirmArms(chosen: Preset) {
-    const guessed = links.filter((link) => link.placedBy === 'guess').map((link) => link.arm)
-    setEdits((all) => ({ ...all, [chosen.name]: confirmGuesses(links, editsOf(chosen)) }))
-    setSaid((all) => ({ ...all, [chosen.name]: [...new Set([...saidOf(chosen), ...guessed])] }))
+    setMatching((all) => ({ ...all, [chosen.name]: confirmGuesses(links, matchingOf(chosen)) }))
   }
   // A guess saved is a guess driven: someone says which arm is which first.
   const unconfirmed = mapped && links.some((link) => link.link !== null && link.placedBy === 'guess')
@@ -295,22 +319,27 @@ function Choice({
   async function run() {
     if (await saveChoice()) onSaved()
   }
-  const found = (hardware?.presets ?? []).flatMap(
-    (detectedPreset) => presets?.find((candidate) => candidate.name === detectedPreset.name)?.mode ?? []
-  )
+  const found = foundPresets(hardware, presets, true).map((candidate) => candidate.mode)
   const chosenMode = choice.robots.find((candidate) => candidate.robot === choice.chosenRobot)
 
-  const whatIsChosen = currentSim
-    ? mode
-      ? 'This is the robot and control saved for the sim. Change it if it looks wrong.'
-      : 'Pick the robot to stand in the sim and how you will drive it.'
+  // A save refused says why at the end of the editor, which a long one has scrolled out of sight of its save button.
+  const refusal = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (apply.error !== null) refusal.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [apply.error])
+
+  // Of where it is chosen to run now, which a press of Sim or Hardware changes, not only of where it was saved to.
+  const whatIsChosen = choice.sim
+    ? detectedSim && !currentSim
+      ? 'Nothing answers on the CAN interfaces, so the sim is pre-selected. Pick the robot to stand in it and how you will drive it.'
+      : mode && currentSim
+        ? 'This is the robot and control saved for the sim. Change it if it looks wrong.'
+        : 'Pick the robot to stand in the sim and how you will drive it.'
     : detected
       ? 'We read the CAN interfaces and pre-selected what we found. Change anything that looks wrong.'
-      : detectedSim
-        ? 'Nothing answers on the CAN interfaces, so the sim is pre-selected. Pick the robot to stand in it and how you will drive it.'
-        : mode
-          ? 'Nothing on the CAN interfaces made a robot we ship, so this is the robot and control saved on the robot’s computer. Change it if it looks wrong.'
-          : 'Nothing on the CAN interfaces made a robot we ship. Pick the one you have and how you will drive it.'
+      : mode && !currentSim
+        ? 'Nothing on the CAN interfaces made a robot we ship, so this is the robot and control saved on the robot’s computer. Change it if it looks wrong.'
+        : 'Nothing on the CAN interfaces made a robot we ship. Pick the one you have and how you will drive it.'
   const lead = !robotDown ? '' : reading ? <CanReading /> : whatIsChosen
 
   const chosen: Chosen | null =
@@ -355,16 +384,18 @@ function Choice({
                 lives={lives}
                 checking={choice.checking}
                 reading={reading}
-                said={saidOf(preset)}
                 lit={lit}
                 onLit={setLit}
                 onAssign={(arm, port) => assignArm(preset, arm, port)}
+                onRuleOut={(port) => ruleOutPort(preset, port)}
                 onConfirm={() => confirmArms(preset)}
                 onReread={onReread}
               />
             )}
             <ProofOfLife choice={choice} robotDown={robotDown} guideLink={guideLink} perArm={!mapped} />
-            <ErrorNote error={apply.error} />
+            <div ref={refusal}>
+              <ErrorNote error={apply.error} />
+            </div>
           </div>
         </div>
       )}
@@ -382,7 +413,13 @@ function Choice({
       unconfirmed,
       pending: apply.pending !== null,
       blocked:
-        !preset || checking || choice.held || unconfirmed || apply.pending !== null || (!unchanged && !robotDown),
+        !preset ||
+        checking ||
+        choice.held ||
+        choice.endMissing ||
+        unconfirmed ||
+        apply.pending !== null ||
+        (!unchanged && !robotDown),
       run: () => void run(),
       apply: saveChoice,
     },

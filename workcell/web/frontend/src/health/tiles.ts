@@ -4,6 +4,7 @@ import { controllerLabel } from '@/api/tuning'
 import type { CameraConfig } from '@/api/workcell'
 import { camerasOf, type Glance } from '@/pages/control/glance'
 
+import { worstOf } from './canTraffic'
 import type { Category, CategoryId, DetailsId, HealthTone } from './categories'
 
 /**
@@ -51,8 +52,6 @@ export interface TileExtras {
 
 // How near a drive's own cut-out the hottest motor may run before its tile turns amber, degrees Celsius.
 const HOT_MARGIN_C = 15
-// The share of its set rate the sim's loop may run at and still read as that rate on the CAN tile.
-const SIM_RATE_KEPT = 0.99
 
 /** One tile of the header: what it says at a glance, and the category whose details it opens. */
 export interface Tile {
@@ -85,10 +84,10 @@ function questBatteries(glance: Glance): string | null {
 }
 
 /**
- * The header's tiles, left to right: the motors, the CAN link's health at the loop's rate, the cameras' at the slowest
- * one's rate, each red on a rate too low or on more than its share of frames lost over the window the preferences
- * name, and the Quest, or the leader arms, or the remote program, whichever drives the workcell. The Quest's says what
- * is off with the headset in a word or two, and its batteries while nothing is.
+ * The header's tiles, left to right: the motors, the CAN link's health at the frames a second a motor is sent and
+ * answers, the cameras' at the slowest one's rate, each red on a rate too low or on more than its share of frames lost
+ * over the window the preferences name, and the Quest, or the leader arms, or the remote program, whichever drives the
+ * workcell. The Quest's says what is off with the headset in a word or two, and its batteries while nothing is.
  */
 export function tilesOf(glance: Glance, categories: Category[], extras: TileExtras = {}): Tile[] {
   const of = (id: CategoryId) => categories.find((category) => category.id === id)
@@ -113,8 +112,8 @@ export function tilesOf(glance: Glance, categories: Category[], extras: TileExtr
     {
       id: 'can',
       kind: 'can',
-      label: 'CAN health',
-      value: live && robot.achieved_hz ? `${shownHz(robot.achieved_hz, robot.rate_hz, robot.sim)} Hz` : '—',
+      label: 'CAN · TX RX /s',
+      value: (live && canRates(glance)) || '—',
       tone: can?.tone ?? 'neutral',
       opens: 'can',
     },
@@ -281,11 +280,17 @@ function episodesTile(glance: Glance): Tile {
 }
 
 /**
- * The loop's rate as the CAN tile says it. In the sim there is no CAN, and a busy host slowing the sim is nothing a
- * robot would show: the rate the loop is set to while it keeps within 1% of it, one short of it when it slips further,
- * never lower. On the hardware, as it runs.
+ * The frames a second the loop sent a motor and the motor answered over the last second, as the CAN tile says them:
+ * the loop's rate twice over while every motor answers every frame, and the motor that answers least where one does
+ * not. `null` before a second is counted, and in the sim, which has no CAN.
  */
-function shownHz(achievedHz: number, rateHz: number | null | undefined, sim: boolean): number {
-  if (!sim || !rateHz) return Math.round(achievedHz)
-  return achievedHz >= rateHz * SIM_RATE_KEPT ? rateHz : rateHz - 1
+function canRates(glance: Glance): string | null {
+  const latest = glance.canTraffic.rates.at(-1)
+  const worst =
+    latest &&
+    worstOf(
+      latest,
+      glance.motors.map((motor) => motor.actuator)
+    )
+  return worst ? `${Math.round(worst.sent)} ${Math.round(worst.answered)}` : null
 }

@@ -171,7 +171,7 @@ const GROUPS: ControlGroup[] = [
       {
         id: 'profile',
         title: 'Tuning profile',
-        help: 'Retunes the arms to a profile saved under Gains & speeds: stiffer, gentler, faster.',
+        help: 'Retunes the arms to a profile saved under Gains: stiffer or gentler.',
         ways: [{ verb: 'switch_profile', asks: 'profile', label: 'Switch', does: 'Switches to the profile.' }],
       },
     ],

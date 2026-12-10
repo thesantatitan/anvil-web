@@ -29,6 +29,19 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Runs `attempt`, which has the backend do something as root with no password, as a computer anvil-web setup set up
+ * does it; where sudo wants one, `ask` opens the dialog that takes it instead.
+ */
+export async function orAskPassword(attempt: () => Promise<unknown>, ask: () => void): Promise<void> {
+  try {
+    await attempt()
+  } catch (refused) {
+    if (!(refused instanceof ApiError && refused.code === 'password_required')) throw refused
+    ask()
+  }
+}
+
 // How long any call may take before the page stops waiting: past the slowest the backend answers in, a probe of every
 // bus or a long episode read back, so one that takes longer is stuck rather than slow, and a spinner never spins on.
 const REQUEST_TIMEOUT_S = 60

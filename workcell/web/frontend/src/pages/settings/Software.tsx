@@ -1,8 +1,8 @@
 import { Download } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
-import { call, client, type Schemas } from '@/api/client'
-import { loadNewestBeta, loadPort, loadSoftware } from '@/api/software'
+import { call, client, orAskPassword, type Schemas } from '@/api/client'
+import { loadNewestBeta, loadPort, loadSoftware, newerRelease } from '@/api/software'
 import { ErrorNote } from '@/components/ErrorNote'
 import { PasswordDialog } from '@/components/PasswordDialog'
 import { Button } from '@/components/ui/Button'
@@ -31,6 +31,8 @@ export function Software() {
   const [beta, setBeta] = useState<Schemas['BetaRelease'] | null>(null)
   // The release the machine ran when the update started: the page reloads into the new one once the backend reports it.
   const [updatingFrom, setUpdatingFrom] = useState<string | null>(null)
+  // What the update this page started installs: the newest final release, or the newest beta, which the status omits.
+  const [updatingTo, setUpdatingTo] = useState<string | null>(null)
   const status = software.value
   // Until the backend says it is done: unanswered while it restarts, it keeps the last answer, which said running.
   const updating = status?.updating === true
@@ -46,20 +48,24 @@ export function Software() {
     async (password: string | null, betas: boolean) => {
       const started = await call(client.POST('/api/v1/system/software/update', { body: { password, betas } }))
       setUpdatingFrom(started.installed)
+      setUpdatingTo(newerRelease(betas && beta !== null ? beta : started, started.installed))
       reloadSoftware()
     },
-    [reloadSoftware]
+    [reloadSoftware, beta]
   )
 
   const startUpdate = (betas: boolean) =>
-    status?.needs_password ? setAsking({ betas }) : void action.run('update', () => update(null, betas))
+    void action.run('update', () =>
+      orAskPassword(
+        () => update(null, betas),
+        () => setAsking({ betas })
+      )
+    )
 
   const latest = status?.latest ?? null
   let summary = 'Checking…'
-  if (updating) summary = `Updating to anvil-web ${latest ?? 'the newest release'}…`
-  else if (status?.update_available && latest !== null && latest !== status.installed)
-    summary = `anvil-web ${latest} is available`
-  else if (status?.update_available) summary = `anvil-robotics ${status.sdk_latest} is available`
+  if (updating) summary = updatingTo === null ? 'Updating…' : `Updating to ${updatingTo}…`
+  else if (status?.update_available) summary = `${newerRelease(status, status.installed)} is available`
   else if (status !== undefined && latest === null) summary = 'Cannot reach PyPI to check for updates'
   else if (status !== undefined) summary = 'Up to date'
 
@@ -174,7 +180,5 @@ export function Software() {
 function betaSummary(beta: Schemas['BetaRelease'] | null, installed: string | undefined): string {
   if (beta === null) return 'Betas are releases ahead of the final ones, to try what is coming. This checks for one.'
   if (!beta.update_available) return `Nothing newer than anvil-web ${installed ?? ''}, betas included.`
-  if (beta.latest !== null && beta.latest !== installed)
-    return `anvil-web ${beta.latest} is the newest, betas included.`
-  return `anvil-robotics ${beta.sdk_latest} is the newest, betas included.`
+  return `${newerRelease(beta, installed ?? '')} is the newest, betas included.`
 }

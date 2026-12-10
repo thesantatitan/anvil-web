@@ -41,7 +41,7 @@ const OUTCOMES = [
 /** What a control cannot be bound for yet, and where to mend that; `null` for one that can. */
 function missing(control: Control, named: Named): string | null {
   if (control.ways.every((way) => way.asks === 'profile') && named.profiles.length === 0) {
-    return 'Save a profile under Gains & speeds first.'
+    return 'Save a profile under Gains first.'
   }
   if (control.ways.every((way) => way.asks === 'annotation') && named.presets.length === 0) {
     return 'Define an annotation under Settings › Data first.'

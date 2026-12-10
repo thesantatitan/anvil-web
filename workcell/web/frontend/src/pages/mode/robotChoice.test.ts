@@ -25,7 +25,7 @@ const ROBOTS = [
   robot('openyam', 1, 1),
   robot('openyam', 1, 2),
 ]
-const [openarmV2, , yamV2Single, yamV2Pair, yamV1Single] = ROBOTS
+const [openarmV2, , yamV2Single, yamV2Pair, yamV1Single, yamV1Pair] = ROBOTS
 
 describe('pickRobot', () => {
   it('keeps the arrangement across a version and the version across an arrangement', () => {
@@ -37,5 +37,7 @@ describe('pickRobot', () => {
     expect(pickRobot(ROBOTS, openarmV2, { family: 'openyam' }, yamV1Single)).toBe(yamV1Single)
     expect(pickRobot(ROBOTS, openarmV2, { family: 'openyam' }, undefined)).toBe(yamV2Pair)
     expect(pickRobot(ROBOTS, yamV2Single, { family: 'openarm' }, yamV2Single)).toBe(openarmV2)
+    // An OpenYAM's version is the way its base plate lies, which is no OpenArm's version.
+    expect(pickRobot(ROBOTS, yamV1Pair, { family: 'openarm' }, undefined)).toBe(openarmV2)
   })
 })

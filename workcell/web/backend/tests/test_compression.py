@@ -1,5 +1,6 @@
 """Auto-compress over HTTP, in the sim: off until ticked, then every finished episode compressed while the robot is
-idle, a compression stepping aside for a recording and coming back once it ends, and one that fails tried once."""
+idle at the settings kept, a compression stepping aside for a recording and coming back once it ends, and one that fails
+tried once."""
 
 import threading
 import time
@@ -23,6 +24,7 @@ CAMERA = "wrist_cam"
 MODE = Mode(width_px=160, height_px=120, fps=30)
 RECORD_S = 0.5
 EPISODES = "/api/v1/episodes"
+COMPRESSION = "/api/v1/compression"
 # How long the worker is watched for doing nothing: many of its looks for an episode to compress.
 WATCHED_S = 20 * POLL_S
 
@@ -76,11 +78,19 @@ def test_auto_compress_is_off_until_ticked_then_steps_aside_for_a_recording_and_
     time.sleep(WATCHED_S)
     assert (_listed(client=client, path=recorded)["queued"], held_compressions) == (False, [])
 
+    refused = client.patch(COMPRESSION, json={"keyframe_interval_s": 0})
+    assert (refused.status_code, "keyframe_interval_s" in refused.json()["message"]) == (422, True), refused.text
+    patched = client.patch(COMPRESSION, json={"crf": 18, "preset": "slow"})
+    assert patched.status_code == 200, patched.text
+    assert config.load_preferences().compression == {"crf": 18, "preset": "slow"}, "only what differs is kept"
+
     assert client.patch("/api/v1/preferences", json={"auto_compress": True}).status_code == 200
     _until(lambda: _listed(client=client, path=recorded)["compressing"], "compressing")
     # A recording asked for while a compression runs starts, and the compression stops for it.
     second = _record(client=client)
     [held] = held_compressions
+    defaults = patched.json()["defaults"]
+    assert held.settings == (18, anvil.recorder.X264Preset.SLOW, defaults["keyframe_interval_s"])
     _until(held.canceled.is_set, "canceled")
     listed = _until(lambda: (one := _listed(client=client, path=recorded))["queued"] and one, "queued again")
     assert not listed["compressing"]
@@ -104,7 +114,7 @@ def test_an_episode_whose_compression_fails_is_said_once_and_not_tried_again(
     tried: list[Path] = []
 
     class Failing:
-        def __init__(self, path: Path) -> None:
+        def __init__(self, path: Path, **_settings: object) -> None:
             tried.append(path)
 
         def run(self) -> None:

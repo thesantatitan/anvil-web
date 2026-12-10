@@ -23,7 +23,7 @@ BURN_IN_MODES = ("running", "paused", "frozen")
 def test_every_code_raised_is_one_the_schema_lists_and_always_has_one_status() -> None:
     statuses: dict[str, set[int]] = defaultdict(set)
     for source in PACKAGE.rglob("*.py"):
-        for status, formatted, code in RAISED.findall(source.read_text()):
+        for status, formatted, code in RAISED.findall(source.read_text(encoding="utf-8")):
             codes = [code.replace("{run.mode}", mode) for mode in BURN_IN_MODES] if formatted else [code]
             for each in codes:
                 statuses[each].add(int(status))
@@ -128,6 +128,18 @@ def test_a_crash_dump_is_said_on_the_next_start_unless_report_exit_said_it(
         ),
         ("core-dump", "None None", "systemd"),
     ]
+
+
+def test_a_sigkill_from_outside_systemd_is_logged_rather_than_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    reports: list[dict[str, object]] = []
+    lines: list[str] = []
+    monkeypatch.setattr(errors, "report", lambda **said: reports.append(said))
+    monkeypatch.setattr(errors, "log", lambda **said: lines.append(said["level"]))
+    monkeypatch.setenv("SERVICE_RESULT", "signal")
+    monkeypatch.setenv("EXIT_CODE", "killed")
+    monkeypatch.setenv("EXIT_STATUS", "KILL")
+    errors.exited()
+    assert (reports, lines) == ([], ["warn"])
 
 
 def test_an_error_the_page_caught_is_recorded_in_the_shape_the_sdk_reads(client: TestClient) -> None:

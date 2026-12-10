@@ -3,27 +3,29 @@
 [project]
 name = "anvil-web"
 # Its own, released when the web app changes; the range below says which SDK releases it runs on.
-version = "2.1.0"
+version = "2.2.0b1"
 description = "The local web app used to run your Anvil robot system: activate the arms, teleoperate with a Quest, record data, deploy policies, experiment in sim, and more"
 requires-python = ">=3.12"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# The SDK this was released with, which CI tested it against, up to the next major, the first that may break it;
+# The SDK this was released with, which CI tested it against, pinned, so a new SDK reaches a machine with a new anvil-web;
 # each release writes it.
 # mcap and its protobuf decoder read an episode back for the page's Inspect; mcp serves the robot and the SDK's docs to a
 # coding agent, its tools calling the API through httpx2; packaging compares versions for an update.
-# Each from the version uv.lock holds, which CI tested, up to the first release that may break it: the next major, or
-# the next minor of a 0.x. An install resolves these afresh, with no lockfile, so a bare name is whatever is newest that
-# day. Moving one past its bound is an edit here with `uv lock`.
+# Each from the version uv.lock holds up to the first release that may break it: the next major, or the next minor of a
+# 0.x. These are what `uv lock` resolves within; the wheel pins every package it installs to uv.lock's version, which CI
+# tested (`hatch_build.py`). Moving one past its bound is an edit here with `uv lock`.
 dependencies = [
-    "anvil-robotics[sim]>=2.1.0,<3",
+    "anvil-robotics[sim]==2.2.0b1",
     "fastapi>=0.142.2,<0.143",
     "httpx2>=2.13.1,<3",
     "mcap>=1.5.0,<2",
     "mcap-protobuf-support>=0.5.4,<0.6",
     "mcp>=2.3.0,<3",
     "packaging>=26.3,<27",
+    # FastAPI reads an uploaded gripper folder through it.
+    "python-multipart>=0.0.33,<0.1",
     "uvicorn[standard]>=0.54.0,<0.55",
 ]
 
@@ -34,14 +36,19 @@ anvil-web = "anvil_web.__main__:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# `hatch_build.py`: the frontend's build, when there is one, goes in the wheel.
+# `hatch_build.py`: the frontend's build, when there is one, goes in the wheel, and uv.lock's versions in its metadata.
 [tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.uv]
 package = true
 # A source edit rebuilds the package, not just a manifest edit: a test installing it as a wheel would otherwise pass or
-# fail on code that is no longer there.
-cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { file = "anvil_web/**/*.py" }]
+# fail on code that is no longer there. A lock edit too, whose versions the wheel pins.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "uv.lock" },
+    { file = "hatch_build.py" },
+    { file = "anvil_web/**/*.py" },
+]
 
 [dependency-groups]
 # httpx2 is what starlette's TestClient runs on; it deprecates httpx for it.

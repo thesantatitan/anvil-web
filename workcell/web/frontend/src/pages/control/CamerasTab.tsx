@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import { Link } from 'react-router'
 
 import type { CameraConfig } from '@/api/workcell'
+import { Serial } from '@/components/Serial'
 import { buttonVariants } from '@/components/ui/Button'
 import { cn } from '@/lib/utils'
 
@@ -47,6 +48,14 @@ export function CamerasTab({ glance, fullscreen, idle }: { glance: Glance; fulls
                   <>
                     <dt className="text-muted">On</dt>
                     <dd className="font-mono">{config.link}</dd>
+                  </>
+                )}
+                {live?.serial != null && (
+                  <>
+                    <dt className="text-muted">Serial</dt>
+                    <dd>
+                      <Serial serial={live.serial} />
+                    </dd>
                   </>
                 )}
                 {config.device !== '' && (

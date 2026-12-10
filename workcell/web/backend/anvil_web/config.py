@@ -28,12 +28,15 @@ from .port import DEFAULT_PORT, MAX_PORT, MIN_PORT, PREFERENCES
 from .sim import Sim
 
 logger = logging.getLogger(__name__)
-# Held by every change to the preferences, from its read to its write.
-_saving = threading.Lock()
+# Held by every change to the preferences, from its read to its write, and by every read: Windows refuses to rename the
+# new file over one another thread has open. Reentrant, for a change that reads them too.
+_saving = threading.RLock()
 
 # What the backend keeps for itself is hidden, and shown through the page; what it records is the operator's, in a
 # folder of the home a terminal finds at once, named for anvil so it is never a folder of their own.
 WORKCELL_PATH = Path.home() / ".anvil" / "workcell.json"
+# The grippers of the customer's own uploaded from the page, a folder each; a workcell carrying one reads its meshes.
+END_EFFECTORS_DIR = Path.home() / ".anvil" / "end-effectors"
 # The preferences, in a home's `.anvil`: this user's, or, read by `anvil-web setup` as root, the service's user's.
 PREFERENCES_PATH = Path.home() / PREFERENCES
 # Where preferences that are not JSON are moved before a save replaces them, kept for whoever wants to see what they
@@ -177,6 +180,22 @@ class CollisionRule(BaseModel, extra="forbid", json_schema_extra={"required": ["
         return dumped
 
 
+class ActivationGuardSetting(BaseModel, extra="forbid"):
+    """Whether Activate watches for a joint moving on its own as the drives take the arms up, letting every arm go limp
+    should one move further than the SDK's `anvil.control.ActivationGuard` allows, and the fields of that guard an
+    operator set, each `None` being the SDK's own."""
+
+    on: bool = True
+    max_deg: float | None = None
+    window_s: float | None = None
+
+    def guard(self) -> anvil.control.ActivationGuard | None:
+        """The guard each Activate is watched with, the SDK's with the fields set laid over it; `None` while off."""
+        if not self.on:
+            return None
+        return anvil.control.ActivationGuard(max_deg=self.max_deg, window_s=self.window_s)
+
+
 class SetupGuide(BaseModel, extra="forbid"):
     """How far the setup guide got: the steps the operator finished, by the page's name for each, and whether the
     operator asked not to be shown it again."""
@@ -214,30 +233,31 @@ class ViewFrames(BaseModel, extra="forbid"):
 
 
 class Gains(BaseModel, extra="forbid"):
-    """One joint's position and velocity gains, and the fastest its target moves, degrees per second; `None` leaves the
-    controller's as it runs."""
+    """One joint's position and velocity gains."""
 
     kp: float
     kd: float
+    # The joint's speed limit, as a file another release saved may state it: kept as read and never applied, since the
+    # workcell holds the speed limits.
     max_dps: float | None = None
 
 
 class ArmKindGains(BaseModel, extra="forbid"):
     """One controller's tuning of every arm of one kind, a variant (`family/vN`) in a role, or of the one arm of that
-    kind named `arm`, which it holds over the kind's: its joints' gains and speeds, chain order, and the fastest it
-    moves the tool frame, meters per second, `None` leaving the controller's as it runs."""
+    kind named `arm`, which it holds over the kind's: its joints' gains, chain order."""
 
     variant: str
     role: str
     arm: str | None = None
     joints: list[Gains]
+    # The tool frame's speed limit, kept and never applied as `Gains.max_dps` is.
     tcp_max_mps: float | None = None
 
 
 class ArmPreset(BaseModel, extra="forbid"):
-    """A named setting of one controller's arm gains and speeds, for each kind of arm the robot had when it was saved
-    and for each arm tuned apart from the first of its kind, shared by every profile that names it. Gravity corrections
-    are calibration, not tuning, so a preset carries none."""
+    """A named setting of one controller's arm gains, for each kind of arm the robot had when it was saved and for each
+    arm tuned apart from the first of its kind, shared by every profile that names it. Gravity corrections are
+    calibration, not tuning, so a preset carries none."""
 
     id: int
     name: str
@@ -361,20 +381,22 @@ class Preferences(BaseModel, extra="forbid"):
     into, the setup guide's progress, the Quest's configuration and the keyboard's, their bindings among them, the
     leaders' force feedback, the temperatures short of a drive's cutoff and the shares of a motor's torque at which the
     robot is warned of, held, parked or disabled, whether the robot comes up only when every check passes and every
-    camera opens, or with as much of it as answers, whether every controller holds the arms to their joint limits, what
+    camera opens, or with as much of it as answers, how far a joint may move on its own as Activate takes the arms up
+    before they are let go limp, whether every controller holds the arms to their joint limits, what
     happens as the arms close on themselves and on each keep-out box, and how near the arms are let come to themselves
     before they are held, how long a retuned gain takes to get where it was sent, the tuning profiles, the annotations
-    an operator pins, whether every finished episode is compressed while the robot is idle, whether the robot is served
-    live to Foxglove while it is up, and the port it is served on, whether Activate brings the robot up in the sim
-    rather than on the drives, which only `PUT /robot/sim` changes, and the scene the sim stands it in, the port the web
-    app serves on, which only `PUT /system/port` changes, which experimental features the page shows, each on its own:
-    collision avoidance, and driving RealHands from UDCap gloves, with each glove's calibration by its name, and whether
-    the 3D view draws where each gripper can reach, what it tints each link by, whether it draws the pose the arms are
-    told to go to, a flash on each joint a guard or a limit clamps, each gripper's trail and which cameras' views with
-    their live images, which coordinate frames the 3D views draw, and whether Inspect draws an episode's arms in 3D;
-    whether the cameras' images are shown only on the box's own screen, which only that screen changes; what the
-    header's health counts the frames lost over and the share lost past which it warns; the share of an episode's data
-    lost past which the episode is marked lossy; and the features the last export to LeRobot was given."""
+    an operator pins, whether every finished episode is compressed while the robot is idle and the settings each
+    compression runs at, whether the robot is served live to Foxglove while it is up, and the port it is served on,
+    whether Activate brings the robot up in the sim rather than on the drives, which only `PUT /robot/sim` changes, and
+    the scene the sim stands it in, the port the web app serves on, which only `PUT /system/port` changes, which
+    experimental features the page shows, each on its own: collision avoidance, and driving RealHands from UDCap gloves,
+    with each glove's calibration by its name, and whether the 3D view draws where each gripper can reach, what it tints
+    each link by, whether it draws the pose the arms are told to go to, a flash on each joint a guard or a limit clamps,
+    each gripper's trail and which cameras' views with their live images, which coordinate frames the 3D views draw, and
+    whether Inspect draws an episode's arms in 3D; whether the cameras' images are shown only on the box's own screen,
+    which only that screen changes; what the header's health counts the frames lost over and the share lost past which
+    it warns; the share of an episode's data lost past which the episode is marked lossy; and the features the last
+    export to LeRobot was given."""
 
     driver: str | None = None
     options: dict[str, Any] = {}
@@ -411,7 +433,7 @@ class Preferences(BaseModel, extra="forbid"):
     # Whether Activate waits for every drive but the grippers', every CAN interface and every camera to answer, rather
     # than bringing the robot up without what did not.
     strict_start: bool = True
-    position_limits: bool = True
+    activation_guard: ActivationGuardSetting = ActivationGuardSetting()
     # A link of one arm and one of another arm, or of the torso the arms stand on.
     self_collision: CollisionRule = CollisionRule()
     # Two links of one arm, which are not watched unless asked: an arm's own links come near as it moves.
@@ -423,6 +445,9 @@ class Preferences(BaseModel, extra="forbid"):
     tuning: TuningStore = TuningStore()
     annotation_presets: AnnotationPresets = AnnotationPresets()
     auto_compress: bool = False
+    # The fields of the SDK's compression settings an operator set, laid over its defaults for every compression; none
+    # is the defaults.
+    compression: dict[str, Any] | None = None
     # Off as it ships: it serves every interface the page does, with nothing encrypted or authenticated.
     foxglove_live: bool = False
     # Where the live view listens, which a viewer's address ends in.
@@ -440,6 +465,12 @@ class Preferences(BaseModel, extra="forbid"):
     view_frustums: dict[str, bool] = {}
     view_frames: ViewFrames = ViewFrames()
     cameras_on_box_only: bool = False
+    # Whether a camera found at USB 2 though it links at USB 3, a RealSense D405, is restarted once before the cameras
+    # open, which most often brings it to USB 3; Restart it on Settings > Cameras does so either way.
+    restart_usb2_cameras: bool = True
+    # Whether a USB controller the kernel gave up as dead is bound again before the cameras open, which brings the
+    # camera on it back without a reboot; Bring it back on the camera's card does so either way.
+    recover_usb_controllers: bool = True
     health_window: HealthWindow = HealthWindow.EPISODE
     # The share of frames lost over the health window past which the header's CAN tile turns red and its camera tile
     # yellow, percent.
@@ -493,7 +524,8 @@ def load_preferences() -> Preferences:
     """The saved preferences: the defaults for each field the file does not state, and for each it states that this
     release cannot read; the defaults throughout while none have been saved, or when the file is not JSON or a newer
     release saved it, since this one may misread what it says."""
-    return _read().preferences
+    with _saving:
+        return _read().preferences
 
 
 def _read() -> _Saved:

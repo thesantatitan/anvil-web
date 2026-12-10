@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Brings back, without a reboot, the PCIe CAN card that cutting the arms' power knocks off the bus. A PCIe reset leaves
+# the card powered and as lost as it was; suspended to RAM, the machine's power supply cuts the slot's power, and the
+# card answers again once the bus is scanned for it. Everything on the machine stops while it sleeps, about ten
+# seconds. The page's Recover runs it as root, through sudo. `anvil-web setup` installs it root-owned in
+# /usr/local/sbin and lets the robot's user run that copy without a password, so it takes no argument and reads nothing
+# from its environment: anyone who can run it runs it as root.
+#
+# The suspend goes through logind, as `systemctl suspend`, so whatever the machine runs before a sleep runs, NVIDIA's
+# nvidia-suspend.service among them, without which its driver refuses to suspend. The card is taken off the bus first,
+# so the kernel neither suspends nor restores a card that reads all ones, by a unit of that suspend's own that runs
+# last and only once those succeeded: taken off and not then powered off, the card does not answer a scan again.
+set -euo pipefail
+
+# The SUNIX SDC card a devbox carries, as sysfs spells its vendor and device; anvil-can.service names its channels.
+CARD_ID="0x1fd4:0x2000"
+CAN_UNIT="anvil-can.service"
+# Where a card left off the bus is recorded, which the web app reads: gone at the next boot, as the card is back then.
+OFF_BUS="/run/anvil-web/can-card-off-bus"
+SUSPEND_UNIT="systemd-suspend.service"
+# A runtime unit, gone at the next boot as well as after this suspend, so no later sleep takes the card off.
+UNITS="/run/systemd/system"
+OFF_UNIT="anvil-can-card-off.service"
+SYS="/sys"
+PCI="${SYS}/bus/pci"
+RTC_ALARM="${SYS}/class/rtc/rtc0/wakealarm"
+MEM_SLEEP="${SYS}/power/mem_sleep"
+STATS="${SYS}/power/suspend_stats"
+# Long enough for the power supply's rails to fall, which 8 s was on a devbox; counted from the card's removal.
+SLEEP_S=8
+# Wakes a machine that slept without the card's unit, which sets the alarm to SLEEP_S, having run: past logind's 5 s
+# wait on a desktop and a GPU's memory saved.
+BACKSTOP_S=60
+# How long the suspend may take to start and end, counted only while the machine is awake: a minute.
+POLL_S=0.2
+POLLS=300
+
+
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+# The card's PCI address, empty where the bus has none.
+card() {
+    local device
+    for device in "${PCI}"/devices/*; do
+        if [ "$(cat "${device}/vendor"):$(cat "${device}/device")" = "${CARD_ID}" ]; then
+            basename "${device}"
+            return 0
+        fi
+    done
+}
+
+counter() {
+    cat "${STATS}/$1"
+}
+
+ended() {
+    systemctl show --property=InactiveEnterTimestampMonotonic --value "${SUSPEND_UNIT}"
+}
+
+off_ended() {
+    systemctl show --property=ExecMainExitTimestampMonotonic --value "${OFF_UNIT}"
+}
+
+# What the suspend runs and waits on before it sleeps: units it wants and is ordered after, NVIDIA's among them. One
+# masked or missing never runs, and requiring it would keep the card's unit from running.
+before_suspend() {
+    local wanted
+    for wanted in $(systemctl show --property=Wants --value "${SUSPEND_UNIT}"); do
+        if [[ " $(systemctl show --property=After --value "${SUSPEND_UNIT}") " == *" ${wanted} "* ]] &&
+            [ "$(systemctl show --property=LoadState --value "${wanted}")" = loaded ]; then
+            echo "${wanted}"
+        fi
+    done
+}
+
+# Who kept the machine awake, as the kernel's suspend statistics and the units before the suspend say.
+why() {
+    local said="" device driver link unit
+    if [ "$(counter fail)" -gt "${failed}" ]; then
+        device="$(counter last_failed_dev)"
+        if [ -n "${device}" ]; then
+            driver="an unknown"
+            for link in "${SYS}"/bus/*/devices/"${device}"/driver; do
+                if [ -L "${link}" ]; then
+                    driver="the $(basename "$(readlink "${link}")")"
+                fi
+            done
+            said="${driver} driver refused to suspend ${device} (error $(counter last_failed_errno) at its $(counter last_failed_step) step); "
+        else
+            said="the kernel's $(counter last_failed_step) step failed (error $(counter last_failed_errno)); "
+        fi
+    fi
+    for unit in ${pre_units}; do
+        if systemctl is-failed --quiet "${unit}"; then
+            said+="${unit} failed; "
+        fi
+    done
+    if [ -z "${said}" ]; then
+        said="neither the kernel nor a unit says why (journalctl -b -u ${SUSPEND_UNIT}); "
+    fi
+    echo "${said%; }"
+}
+
+cleanup() {
+    if [ -e "${UNITS}/${OFF_UNIT}" ]; then
+        rm --force "${UNITS}/${SUSPEND_UNIT}.wants/${OFF_UNIT}" "${UNITS}/${OFF_UNIT}"
+        systemctl daemon-reload
+    fi
+}
+
+if [ $# -ne 0 ]; then
+    fail "this takes no argument; not: $*"
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    fail "this suspends the machine and scans its PCIe bus: run it as root, as the web app does through sudo"
+fi
+address="$(card)"
+if [ -z "${address}" ]; then
+    if [ ! -f "${OFF_BUS}" ]; then
+        fail "no CAN card (${CARD_ID}) on the PCIe bus to bring back"
+    fi
+    address="$(cat "${OFF_BUS}")"
+    echo "the CAN card at ${address} is already off the PCIe bus; suspending to cut its power"
+fi
+# s2idle, the other suspend to RAM, keeps the slot powered and so cannot bring the card back.
+if ! grep --quiet --word-regexp deep "${MEM_SLEEP}" 2>/dev/null; then
+    offered="$(cat "${MEM_SLEEP}" 2>/dev/null || echo none)"
+    fail "this machine offers no deep suspend to cut the CAN card's power with (${MEM_SLEEP}: ${offered}); restart the computer to bring the card back"
+fi
+if [ ! -w "${RTC_ALARM}" ]; then
+    fail "no RTC alarm at ${RTC_ALARM} to wake the machine with; restart the computer to bring the CAN card back"
+fi
+if [ ! -r "${STATS}/success" ]; then
+    fail "this kernel does not say whether a suspend happened (no ${STATS}); restart the computer to bring the CAN card back"
+fi
+
+pre_units="$(before_suspend | tr '\n' ' ')"
+echo "taking the CAN card at ${address} off the PCIe bus as the suspend's last step, after: ${pre_units:-nothing}"
+trap cleanup EXIT INT TERM
+mkdir --parents "${UNITS}/${SUSPEND_UNIT}.wants"
+cat > "${UNITS}/${OFF_UNIT}" <<EOF
+# Written by anvil-web's anvil-can-card-recover for one suspend, and removed after it.
+[Unit]
+Description=Take the CAN card at ${address} off the PCIe bus for the suspend that powers it off
+Before=${SUSPEND_UNIT}
+# Not run if one of these failed, as a driver that needed it then refuses the sleep: the card would stay off the bus.
+Requires=${pre_units}
+After=${pre_units}
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 0 > ${RTC_ALARM} && echo +${SLEEP_S} > ${RTC_ALARM} && if [ -e ${PCI}/devices/${address} ]; then echo 1 > ${PCI}/devices/${address}/remove; fi'
+EOF
+ln --symbolic --force "../${OFF_UNIT}" "${UNITS}/${SUSPEND_UNIT}.wants/${OFF_UNIT}"
+systemctl daemon-reload
+
+echo deep > "${MEM_SLEEP}"
+echo 0 > "${RTC_ALARM}"
+echo "+${BACKSTOP_S}" > "${RTC_ALARM}"
+slept="$(counter success)"
+failed="$(counter fail)"
+started="$(ended)"
+off_ran="$(off_ended)"
+echo "suspending to RAM for ${SLEEP_S} s, which cuts the CAN card's power"
+# As root, a desktop's inhibitor neither blocks nor delays this past logind's InhibitDelayMaxSec.
+if ! said="$(systemctl suspend --check-inhibitors=no 2>&1)"; then
+    fail "the machine would not suspend: ${said}; the CAN card was left as it was, so if it is lost, restart the computer to bring it back"
+fi
+for ((poll = 0; poll < POLLS; poll++)); do
+    if [ "$(ended)" != "${started}" ]; then
+        break
+    fi
+    sleep "${POLL_S}"
+done
+if [ "${poll}" -eq "${POLLS}" ]; then
+    fail "the machine did not suspend within a minute of asking (systemctl list-jobs); restart the computer if the CAN card is lost"
+fi
+# Whether the card was off the bus when the machine went to sleep, as its unit, which ran last, says.
+if [ "$(off_ended)" != "${off_ran}" ] && [ "$(systemctl show --property=ExecMainStatus --value "${OFF_UNIT}")" = 0 ]; then
+    off=true
+else
+    off=false
+fi
+cleanup
+trap - EXIT INT TERM
+echo 0 > "${RTC_ALARM}"
+
+echo "awake; scanning the PCIe bus for the CAN card"
+echo 1 > "${PCI}/rescan"
+back="$(card)"
+if [ -z "${back}" ]; then
+    mkdir --parents "$(dirname "${OFF_BUS}")"
+    echo "${address}" > "${OFF_BUS}"
+else
+    rm --force "${OFF_BUS}"
+fi
+if [ "$(counter success)" -le "${slept}" ]; then
+    if [ -n "${back}" ]; then
+        fail "the machine would not suspend: $(why); the CAN card was left as it was, so if it is lost, restart the computer to bring it back"
+    fi
+    fail "the machine would not suspend: $(why); the CAN card was already off the bus, so restart the computer to bring it back"
+fi
+if [ -z "${back}" ]; then
+    fail "the machine slept, but the CAN card at ${address} did not come back; restart the computer to bring it back"
+fi
+if ! "${off}"; then
+    fail "the machine slept with the CAN card still on the bus, since ${OFF_UNIT} did not run: $(why); if it is still lost, restart the computer to bring it back"
+fi
+if systemctl cat "${CAN_UNIT}" >/dev/null 2>&1; then
+    echo "naming its channels again with ${CAN_UNIT}"
+    systemctl restart "${CAN_UNIT}"
+fi
+echo "✓ the CAN card at ${back} is back"

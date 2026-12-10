@@ -40,6 +40,8 @@ DRIVE_RAD_S = 1.0
 BACK_OUT_RAD = 0.1
 # How long a driver goes on pushing an arm into itself once the stop holds it.
 PUSH_ON_S = 1.0
+# How long the stop may take to let an arm go once nothing it slows is left: it holds on 0.3 s past the last.
+LET_GO_S = 1.0
 # A self-collision margin wider than the 10.9 mm two of openarm/v2's links always stand apart, and the right arm's
 # joints swung behind the torso with the elbow bent, its hand inside `body_link0`.
 WIDE_MARGIN_M = 0.02
@@ -119,7 +121,7 @@ def test_a_patched_gain_reads_back_and_a_negative_one_is_refused(client: TestCli
     assert client.post(f"{settings_url}/reset").json() == at_up
 
 
-def test_the_position_limits_preference_holds_every_running_controller_whatever_a_tuning_carries(
+def test_every_running_controller_holds_each_joint_to_its_travel_and_nothing_here_lets_one_past(
     client: TestClient,
 ) -> None:
     def guards(controller: str) -> set[bool]:
@@ -127,23 +129,19 @@ def test_the_position_limits_preference_holds_every_running_controller_whatever_
         return {tuning["guards"]["limits"]["position"] for tuning in settings["tuning"] if tuning is not None}
 
     up = client.post(ROBOT).json()
-    assert up["position_limits"] is True
     settings_url = "/api/v1/controllers/joint/settings"
-    stale = client.get(settings_url).json()
+    unbounded = client.get(settings_url).json()
+    unbounded["tuning"][0]["guards"]["limits"]["position"] = False
 
-    assert client.patch("/api/v1/preferences", json={"position_limits": False}).status_code == 200
-    assert client.get(ROBOT).json()["position_limits"] is False
-    assert all(guards(controller) == {False} for controller in up["controllers"]), up["controllers"]
-    # A tuning read before the switch carries the old guard, which the preference alone changes.
-    refused = client.patch(settings_url, json=stale)
+    refused = client.patch(settings_url, json=unbounded)
     assert (refused.status_code, refused.json()["code"]) == (422, "refused"), refused.text
-    assert "position_limits preference" in refused.json()["message"]
-    assert guards("joint") == {False}
-    assert client.post(f"{settings_url}/reset").status_code == 200
-    assert guards("joint") == {False}
-
-    assert client.patch("/api/v1/preferences", json={"position_limits": True}).status_code == 200
-    assert guards("joint") == {True}
+    assert "holds every joint to the travel" in refused.json()["message"]
+    assert client.patch("/api/v1/preferences", json={"position_limits": False}).status_code == 422
+    read = client.get("/api/v1/preferences").json()
+    assert read["position_limits"] is True
+    assert client.patch("/api/v1/preferences", json=read).status_code == 200, "what was read patches back"
+    assert client.get(ROBOT).json()["position_limits"] is True
+    assert all(guards(controller) == {True} for controller in up["controllers"]), up["controllers"]
 
 
 def test_the_gain_ramp_preference_holds_every_running_controller_and_the_next_robot_up(client: TestClient) -> None:
@@ -361,6 +359,29 @@ def test_the_estop_freezes_a_homing_run_where_it_is_and_release_goes_on_from_the
     wait_for_phase(client=client, phase="up")
 
 
+def test_an_estop_whose_freeze_fails_says_so_and_fails_the_robot(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loop that cannot freeze the arms leaves them unfrozen: the press says so, the robot is failed rather than
+    e-stopped, and pressing again says why nothing can stop the arms rather than that they are frozen."""
+    assert client.post(ROBOT).status_code == 200
+
+    def stalled(_runtime: anvil.control.Runtime) -> None:
+        message = "the loop did not answer within a second"
+        raise anvil.OperationError(message)
+
+    monkeypatch.setattr(anvil.control.Runtime, "freeze", stalled)
+    pressed = client.post(f"{ROBOT}/estop")
+    assert pressed.status_code == 409, pressed.text
+    assert "could not freeze the arms" in pressed.json()["message"], pressed.text
+    status = client.get(ROBOT).json()
+    assert status["phase"] == "failed", status
+    assert "frozen" not in status["error"], status
+    again = client.post(f"{ROBOT}/estop")
+    assert again.status_code == 409, again.text
+    assert "switch the motors' power off" in again.json()["message"], again.text
+
+
 def test_the_estop_freezes_the_dehome_before_going_down_and_keeps_the_robot_up(client: TestClient) -> None:
     """Deactivate is what an operator presses when something looks wrong, and its dehome moves the arms: the e-stop
     stops it there, torque on, rather than going on down and dropping them."""
@@ -567,7 +588,10 @@ def test_a_homing_run_into_a_keep_out_box_stops_short_and_the_robot_stays_up(cli
         goal_rad=homed[BASE_ACTUATOR] + SWING_RAD,
         driving=lambda: app.robot.snapshot().q[BASE_ACTUATOR] < homed[BASE_ACTUATOR] + SWING_RAD - BACK_OUT_RAD,
     )
-    assert not app.robot.collision_stop.holding(), "swinging away from the post is never held"
+    deadline_s = time.monotonic() + LET_GO_S
+    while app.robot.collision_stop.holding():
+        assert time.monotonic() < deadline_s, "swinging away from the post is never let go"
+        time.sleep(POLL_S)
     assert client.put(DRIVING, json={"by": "teleop"}).status_code == 200
 
     assert client.post(f"{ROBOT}/rehome").status_code == 202

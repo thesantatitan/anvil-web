@@ -2,6 +2,7 @@
 
 import base64
 import json
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -177,6 +178,45 @@ def test_the_cameras_stream_and_an_episode_records_them(client: TestClient, monk
         _frame_header(camera_socket=camera_socket)
         monkeypatch.setattr(cameras, "LINGER_S", 0.0)
     _check_closed_unwatched(client=client)
+
+
+def test_the_arms_handed_over_while_an_episode_opens_are_who_it_says_drives(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The arms go to the policy while the episode's cameras are opening, seconds on a box: the episode says the
+    policy drives them, not who did as the recording was asked for."""
+    assert client.post(ROBOT).status_code == 200
+    assert client.post(f"{ROBOT}/home").status_code == 202
+    wait_for_phase(client=client, phase="up")
+    opening, opened = threading.Event(), threading.Event()
+    hold_for_episode = app.cameras.hold_for_episode
+
+    def held() -> tuple[dict[str, anvil.camera.Camera] | None, dict[str, str]]:
+        opening.set()
+        assert opened.wait(timeout=HOMING_TIMEOUT_S)
+        return hold_for_episode()
+
+    monkeypatch.setattr(app.cameras, "hold_for_episode", held)
+    assert client.post("/api/v1/recording").status_code == 202
+    assert opening.wait(timeout=HOMING_TIMEOUT_S)
+    handed = client.put("/api/v1/driving", json={"by": "policy"})
+    assert handed.status_code == 200, handed.text
+    opened.set()
+    deadline_s = time.monotonic() + HOMING_TIMEOUT_S
+    while not (status := client.get("/api/v1/recording").json())["recording"]:
+        assert status["error"] is None, status
+        assert time.monotonic() < deadline_s, "the recording never started"
+        time.sleep(POLL_S)
+    stopped = client.request("DELETE", "/api/v1/recording", json={"discard": False})
+    assert stopped.status_code == 200, stopped.text
+    with Path(status["path"]).open("rb") as stream:
+        reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+        driving = [
+            {field.key: field.value for field in event.fields}["by"]
+            for _schema, _channel, _message, event in reader.iter_decoded_messages(topics=["/events"])
+            if event.source == recorder.SOURCE and event.kind == "driving"
+        ]
+    assert driving == ["policy"]
 
 
 def _check_refused_while_recording(client: TestClient, episode_url: str) -> None:

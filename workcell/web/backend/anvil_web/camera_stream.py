@@ -68,8 +68,11 @@ class _Feed:
         reader: contextlib.AbstractContextManager[FrameReader],
         rate_hz: float,
         wake: Callable[[], None],
+        cameras: Cameras | None,
     ) -> None:
         self.name = name
+        # The cameras `name` is one of, to read it again once it is opened again; `None` for a device read by its path.
+        self._cameras = cameras
         self.rate_hz = rate_hz
         self.error: str | None = None
         self.error_said = False
@@ -91,17 +94,37 @@ class _Feed:
         self._stopped.set()
 
     def _run(self, reader: contextlib.AbstractContextManager[FrameReader]) -> None:
+        while True:
+            try:
+                with reader as frames:
+                    self._forward(reader=frames)
+            except (RuntimeError, ValueError) as stopped:
+                # A camera closed, or a device that would not open; the page asks again.
+                self.error = str(stopped)
+            except ApiError as refused:
+                self.error = refused.body.message
+            else:
+                return
+            reopened = self._reopened()
+            if reopened is None:
+                break
+            reader, self.error = reopened, None
+        self._wake()
+
+    def _reopened(self) -> contextlib.AbstractContextManager[FrameReader] | None:
+        """A reader of the camera once it is open again, when it stopped for being opened again rather than failing,
+        so the page sees it go on rather than stop; `None`, `error` saying why, when it did not open."""
+        if self._cameras is None or self._stopped.is_set() or not self._cameras.opening(name=self.name):
+            return None
         try:
-            with reader as frames:
-                self._forward(reader=frames)
-        except (RuntimeError, ValueError) as stopped:
-            # A camera closed, or a device that would not open; the page asks again.
+            # Waits out the open under way, and opens it if that open has not reached it yet.
+            self._cameras.open()
+            return self._cameras.camera(name=self.name).reader()
+        except (RuntimeError, anvil.Error) as stopped:
             self.error = str(stopped)
         except ApiError as refused:
             self.error = refused.body.message
-        else:
-            return
-        self._wake()
+        return None
 
     def _forward(self, reader: FrameReader) -> None:
         due_s = 0.0
@@ -260,10 +283,9 @@ def _wanted(client: _Client, text: str | bytes) -> dict[str, float] | None:
 def _start(client: _Client, cameras: Cameras, name: str, rate_hz: float) -> None:
     """Starts the client's feed of the camera `name`, or tells it why it cannot."""
     try:
-        reader = (
-            cameras.device_reader(device=name) if name.startswith(DEVICE_PREFIX) else cameras.camera(name=name).reader()
-        )
-        feed = _Feed(name=name, reader=reader, rate_hz=rate_hz, wake=client.wake)
+        device = name.startswith(DEVICE_PREFIX)
+        reader = cameras.device_reader(device=name) if device else cameras.camera(name=name).reader()
+        feed = _Feed(name=name, reader=reader, rate_hz=rate_hz, wake=client.wake, cameras=None if device else cameras)
     except ApiError as refused:
         client.note(camera=name, error=refused.body.message)
         return

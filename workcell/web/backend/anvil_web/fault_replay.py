@@ -53,7 +53,7 @@ class FaultReplays:
         snapshot, layout = robot.snapshot(), robot.layout
         why = robot.error if robot.phase == Phase.FAILED else None
         if snapshot is not None and layout is not None:
-            state = stream.state(snapshot=snapshot, num_actuators=layout.num_actuators)
+            state = stream.state(snapshot=snapshot, layout=layout)
             # A failed robot's snapshot is the tick it faulted on, the clip's last frame once.
             if not self._frames or self._frames[-1].t_ns != snapshot.t_ns:
                 self._frames.append(ReplayFrame(t_ns=snapshot.t_ns, state=state))

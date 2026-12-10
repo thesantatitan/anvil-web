@@ -4,7 +4,7 @@ import { useLocation } from 'react-router'
 import { healthOf, isLive, motorsOf, urdfJoints, type Health } from '@/api/motors'
 import { useRobot } from '@/api/robot'
 import { useSessions } from '@/api/sessions'
-import { useConnected, useEvents, useOnReconnect, useTopic, type StreamEvent } from '@/api/stream'
+import { useConnected, useEvents, useOnReconnect, useTopic, type Latest, type StreamEvent } from '@/api/stream'
 import { attachedPreference, driverStatusOf } from '@/api/teleop'
 import { modeOf, savedWorkcell } from '@/api/workcell'
 import { call, client, type Schemas } from '@/api/client'
@@ -13,6 +13,8 @@ import { usePoll } from '@/lib/usePoll'
 import { useHeadset } from '@/quest/headset'
 import { fetchUrdf, useHardware, useLoaded, type CanLink } from '@/pages/robot-info/data'
 
+import { NO_HISTORY, recordCameras, type CameraHistory } from './cameraHistory'
+import { advance, countsOf, NO_TRAFFIC, type CanTraffic } from './canTraffic'
 import { categoriesOf, raisedOn, type DetailsId } from './categories'
 import { HealthContext } from './context'
 import { sync } from './notifications'
@@ -43,6 +45,24 @@ function useCanDrops(links: CanLink[] | undefined, upSince: string | null | unde
   }
   // A link whose counters went with its adapter counts nothing, not a negative drop.
   return Math.max(0, dropped - baseline.dropped)
+}
+
+/** The CAN traffic the loop counts, from each `state` message as it comes; none while there is no `message`. */
+function useCanTraffic(message: Latest<'state'> | undefined): CanTraffic {
+  const [seen, setSeen] = useState({ message, traffic: NO_TRAFFIC })
+  if (seen.message === message) return seen.traffic
+  const traffic = advance(seen.traffic, countsOf(message))
+  setSeen({ message, traffic })
+  return traffic
+}
+
+/** The last minute of each camera, from each `cameras` reading as it comes; what it had while there is none. */
+function useCameraHistory(cameras: Schemas['CameraStatus'][] | undefined): CameraHistory {
+  const [seen, setSeen] = useState({ cameras, history: NO_HISTORY })
+  if (seen.cameras === cameras || cameras === undefined) return seen.history
+  const history = recordCameras(seen.history, cameras)
+  setSeen({ cameras, history })
+  return history
 }
 
 /** `GET /system` as it last said, the box's PCIe CAN card among it; `undefined` before the first read. */
@@ -110,7 +130,8 @@ export function HealthProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const robot = useRobot()
   const connected = useConnected()
-  const state = useTopic('state', pathname.startsWith('/info') ? INFO_STATE_RATE_HZ : STATE_RATE_HZ)?.data
+  const stateMessage = useTopic('state', pathname.startsWith('/info') ? INFO_STATE_RATE_HZ : STATE_RATE_HZ)
+  const state = stateMessage?.data
   const recording = useTopic('recording', RECORDING_RATE_HZ)?.data
   const driverData = useTopic('driver', DRIVER_RATE_HZ)?.data
   const driver = useMemo(() => driverStatusOf(driverData), [driverData])
@@ -164,6 +185,8 @@ export function HealthProvider({ children }: { children: ReactNode }) {
 
   // After a fault the loop stops reporting, so its last reading is what the drives last said before it.
   const live = isLive(robot) || robot?.phase === 'failed' ? state : undefined
+  // The sim has no CAN, and its loop counts no frames.
+  const canTraffic = useCanTraffic(live === undefined || robot?.sim === true ? undefined : stateMessage)
   const motors = useMemo(() => motorsOf(joints.value ?? []), [joints.value])
   const motorHealth = useMemo(() => {
     const byActuator = new Map<number, Health>()
@@ -175,6 +198,7 @@ export function HealthProvider({ children }: { children: ReactNode }) {
   const canDrops = useCanDrops(links, robot?.up_since)
   const canDropsRising = useRising(hardware.report, canDrops)
   const camerasDropping = useDropping(cameras)
+  const cameraHistory = useCameraHistory(cameras)
   const [everConnected, setEverConnected] = useState(false)
   if (connected && !everConnected) setEverConnected(true)
 
@@ -211,6 +235,8 @@ export function HealthProvider({ children }: { children: ReactNode }) {
       health: motorHealth,
       hardware,
       canCard: system?.can_card,
+      canTraffic,
+      cameraHistory,
       sim: robot?.sim,
       headset,
     }),
@@ -229,6 +255,8 @@ export function HealthProvider({ children }: { children: ReactNode }) {
       motorHealth,
       hardware,
       system,
+      canTraffic,
+      cameraHistory,
       headset,
     ]
   )

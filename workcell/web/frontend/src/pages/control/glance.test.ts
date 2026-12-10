@@ -9,13 +9,18 @@ const camera = (changes: Partial<Schemas['CameraStatus']>): Schemas['CameraStatu
   role: 'scene',
   link: 'chest_cam',
   device: null,
+  serial: null,
   width_px: 640,
   height_px: 480,
   fps: 30,
   lens: 'standard',
   achieved_fps: 12,
+  frames: 9000,
   frames_dropped: 340,
+  opening: false,
   error: null,
+  usb_link: 'unknown',
+  dead_usb_controller: null,
   ...changes,
 })
 

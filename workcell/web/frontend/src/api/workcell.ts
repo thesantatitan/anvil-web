@@ -5,9 +5,31 @@ export type ArmWire = Schemas['ArmConfigWire']
 
 /**
  * A gripper the stack does not drive, as the wire states one in place of a description's: the customer's own, which
- * their code drives on the arm's bus on `can_ids`, its weight carried on the arm's hand.
+ * their code drives on the arm's bus on `can_ids`.
  */
 export type ExternalGripper = Schemas['ExternalGripperWire']
+
+/** A gripper the stack drives, as an arm's description states it. */
+export type GripperWire = Schemas['GripperWire']
+
+/** What an arm's description says it ends in: a gripper the stack drives, or `{external}` one the customer's code does. */
+export type ArmGripper = ArmWire['description']['gripper']
+
+/**
+ * What a follower ends in: `shipped`, the gripper its arm ships with; `motor`, the customer's own end effector built on
+ * our gripper motor; `code`, their own driven by their code; or `none`, nothing the stack drives or draws, at most CAN
+ * IDs their code drives something on. The two the customer uploads, `motor` and `code`, carry their own URDF.
+ */
+export type EndKind = 'shipped' | 'motor' | 'code' | 'none'
+
+/** What one follower is chosen to end in: its kind, and for an uploaded kind the end effector, `null` until one is. */
+export interface EndChoice {
+  kind: EndKind
+  gripper: ArmGripper | null
+}
+
+/** The gripper every arm ships with, which nothing has to be chosen for. */
+export const SHIPPED_END: EndChoice = { kind: 'shipped', gripper: null }
 
 /** The external gripper `arm` carries; `null` for one the stack drives. */
 export function externalGripperOf(arm: ArmWire): ExternalGripper | null {
@@ -16,35 +38,73 @@ export function externalGripperOf(arm: ArmWire): ExternalGripper | null {
 }
 
 /** The gripper the stack drives on `arm`, as its description states it; `null` for an external one. */
-export function drivenGripperOf(arm: ArmWire): Schemas['GripperWire'] | null {
+export function drivenGripperOf(arm: ArmWire): GripperWire | null {
   const gripper = arm.description.gripper
   return 'external' in gripper ? null : gripper
 }
 
-/** Whether `wire`'s followers end in an external gripper: something the customer's own code drives, a hand say. */
-export function hasExternalGripper(wire: WorkcellWire | null | undefined): boolean {
-  return (wire?.robot.arms ?? []).some((arm) => arm.role === 'follower' && externalGripperOf(arm) !== null)
+/** The URDF `gripper` is read from, of either kind; none for a shipped one or one stated by its CAN IDs alone. */
+export function urdfOf(gripper: ArmGripper): string | null | undefined {
+  return 'external' in gripper ? gripper.external.urdf : gripper.urdf
+}
+
+/** Which kind of end effector `gripper` is: one carrying its own URDF is one the customer uploaded. */
+export function endKindOfGripper(gripper: ArmGripper): EndKind {
+  const uploaded = typeof urdfOf(gripper) === 'string'
+  if ('external' in gripper) return uploaded ? 'code' : 'none'
+  return uploaded ? 'motor' : 'shipped'
+}
+
+/** Which kind of end effector `arm` ends in. */
+export function endKindOf(arm: ArmWire): EndKind {
+  return endKindOfGripper(arm.description.gripper)
+}
+
+/** Whether `kind` is one the customer uploads, which carries its own URDF. */
+export function isUploaded(kind: EndKind): boolean {
+  return kind === 'motor' || kind === 'code'
+}
+
+/** What `arm` ends in, as a choice: its kind, and the end effector itself where the customer uploaded it. */
+export function endChoiceOf(arm: ArmWire): EndChoice {
+  const kind = endKindOf(arm)
+  return { kind, gripper: isUploaded(kind) ? arm.description.gripper : null }
 }
 
 /**
- * `arms` as the preset ships them, or with every follower ending in an external gripper: the one the `saved` arm of
- * the same name and model carries, with its CAN IDs and weight, else one of neither until they are given.
+ * `arms` as the preset ships them, each follower ending in what `choiceOf` says. An end effector the customer's code
+ * drives, uploaded or none, keeps the CAN IDs the `saved` arm of the same name and model gives its own, which the page
+ * never changes. An uploaded kind with nothing uploaded yet leaves the arm as it ships.
  */
-export function withGripper(arms: ArmWire[], saved: WorkcellWire | null, external: boolean): ArmWire[] {
-  if (!external) return arms
+export function withEnds(
+  arms: ArmWire[],
+  saved: WorkcellWire | null,
+  choiceOf: (arm: ArmWire) => EndChoice
+): ArmWire[] {
   return arms.map((arm) => {
     if (arm.role !== 'follower') return arm
+    const { kind, gripper } = choiceOf(arm)
+    if (kind === 'shipped' || (isUploaded(kind) && gripper === null)) return arm
+    if (gripper !== null && !('external' in gripper)) {
+      return { ...arm, description: { ...arm.description, gripper } }
+    }
     const kept = saved?.robot.arms.find(
       (candidate) =>
         candidate.name === arm.name &&
         candidate.description.family === arm.description.family &&
         candidate.description.version === arm.description.version
     )
-    const gripper: ExternalGripper = (kept && externalGripperOf(kept)) ?? {
-      can_ids: [],
-      inertial: { mass_kg: 0, com_m: [0, 0, 0], inertia_kgm2: [0, 0, 0, 0, 0, 0] },
-    }
-    return { ...arm, description: { ...arm.description, gripper: { external: gripper } } }
+    const keptExternal = kept ? externalGripperOf(kept) : null
+    const can_ids = keptExternal?.can_ids ?? []
+    // One uploaded carries its mass in its URDF; one stated by its CAN IDs alone keeps the mass saved for it.
+    const external: ExternalGripper =
+      gripper !== null && 'external' in gripper
+        ? { ...gripper.external, can_ids }
+        : {
+            can_ids,
+            inertial: keptExternal?.inertial ?? { mass_kg: 0, com_m: [0, 0, 0], inertia_kgm2: [0, 0, 0, 0, 0, 0] },
+          }
+    return { ...arm, description: { ...arm.description, gripper: { external } } }
   })
 }
 
@@ -176,12 +236,12 @@ export function variantLabel(variant: string): string {
 
 // What the page calls each gripper, by its family: there is one of each, so none is named by its version.
 const GRIPPERS: Record<string, string> = {
-  'anvil-gripper': 'Anvil gripper',
+  'anvil-gripper': 'Anvil Gripper',
   'yam-linear-gripper': 'Linear gripper',
   'leader-handle': 'Leader handle',
 }
 
-/** A gripper, `anvil-gripper/v1`, as a customer knows it, `Anvil gripper`: its family's name, never its version. */
+/** A gripper, `anvil-gripper/v1`, as a customer knows it, `Anvil Gripper`: its family's name, never its version. */
 export function gripperLabel(gripper: string): string {
   const family = gripper.split('/')[0]!
   return GRIPPERS[family] ?? family.replaceAll('-', ' ').replace(/^./, (first) => first.toUpperCase())
@@ -324,4 +384,10 @@ export function presetRobot(name: string): Promise<{ urdf: string; joints: Schem
     presetRobots.set(name, robot)
   }
   return robot
+}
+
+/** A lens's name as a person reads it: `pseudo_fisheye` is Pseudo-fisheye. */
+export function lensLabel(lens: Schemas['Lens']): string {
+  const words = lens.replaceAll('_', '-')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }

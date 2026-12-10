@@ -123,15 +123,14 @@ def merge_patch(target: Json, patch: Json) -> Json:
 
 @dataclass(frozen=True)
 class Guards:
-    """The guards the preferences set on every controller, whatever a tuning handed in carries: whether each joint's
-    target is held to its travel, and how long a retuned gain takes to get where it was sent."""
+    """The guards held on every controller, whatever a tuning handed in carries: each joint's target to its travel,
+    always, and how long a retuned gain takes to get where it was sent, as the preferences set it."""
 
-    position_limits: bool
     gain_slew_s: float
 
     @classmethod
     def of(cls, preferences: config.Preferences) -> "Guards":
-        return cls(position_limits=preferences.position_limits, gain_slew_s=preferences.gain_slew_s)
+        return cls(gain_slew_s=preferences.gain_slew_s)
 
 
 @dataclass(frozen=True)
@@ -440,7 +439,17 @@ class Robot:
             # anyone.
             self.phase = Phase.ESTOPPED
             self._pause_drivers()
-            runtime.freeze()
+            try:
+                runtime.freeze()
+            except anvil.Error as error:
+                # A loop that faulted or stalled writes nothing more, so pressing again cannot freeze the arms either:
+                # failed, as it is, rather than e-stopped, which says they are frozen.
+                self._fail(error=error)
+                message = (
+                    f"{stopped} could not freeze the arms: {error}; the drives hold the last command they were sent, "
+                    "so if an arm still moves, switch the motors' power off"
+                )
+                raise ApiError(status_code=409, code="failed", message=message) from error
         self._recording.event(kind="estop")
         self._enter(phase=Phase.ESTOPPED)
         self._hub.event(kind="fault", message=self.error)
@@ -507,6 +516,7 @@ class Robot:
                 requests=self.requests,
                 headset=self._headset,
                 recording=self._recording,
+                hub=self._hub,
             )
             self.driver_module, self.driver_options = module, driver_options.model_dump(mode="json")
             self._driver_attached_at = time.monotonic()
@@ -745,17 +755,33 @@ class Robot:
 
     def snapshot(self) -> anvil.control.Snapshot | None:
         """The loop's latest, `None` while there is no loop to read. A hw fault found here fails the robot, and a failed
-        robot's is the tick the loop faulted on, which names the drive that failed."""
+        robot's is the tick the loop faulted on, which names the drive that failed; so does a joint the activation guard
+        caught moving on its own, once Activate has finished bringing the robot up."""
         runtime = self.runtime
         if runtime is None:
             return None
         if self.phase == Phase.FAILED:
             return runtime.fault_snapshot()
         try:
-            return runtime.latest()
+            snapshot = runtime.latest()
         except anvil.control.HwFaultError as fault:
             self._fail(error=fault)
             return runtime.fault_snapshot()
+        if self.phase != Phase.STARTING and (trip := runtime.activation_trip()) is not None:
+            self._fail_for(why=self._tripped(trip=trip))
+        return snapshot
+
+    def _tripped(self, trip: anvil.control.ActivationTrip) -> str:
+        """What the activation guard caught, as a person reads it."""
+        joint = f"actuator {trip.actuator}"
+        if trip.actuator < len(self.joints):
+            arm, name = self.joints[trip.actuator]
+            joint = f"{arm} {name}"
+        own_deg = trip.moved_deg - trip.commanded_deg
+        return (
+            f"{joint} moved {own_deg:.0f}° on its own {trip.after_s:.2f} s after Activate, past the {trip.max_deg:g}° "
+            "the activation guard allows, so every arm was let go limp; check that motor's zero, power and CAN cable"
+        )
 
     def status(self) -> RobotStatus:
         """The phase, and the loop's numbers while there is a loop to read."""
@@ -778,7 +804,7 @@ class Robot:
             error=self.error,
             started_despite=self.started_despite,
             started_with=self.started_with,
-            position_limits=None if self.guards is None else self.guards.position_limits,
+            position_limits=None if self.guards is None else True,
             collision_avoidance=None if self.collision_stop is None else self.collision_preferences.collision_avoidance,
             keep_out=self.keep_out_gaps,
             collisions=self.collisions,
@@ -927,12 +953,6 @@ class Robot:
             return
         _hold_guards(runtime=self.runtime, controllers=self.controllers, guards=guards)
         self.guards = guards
-        if guards.position_limits and not held.position_limits:
-            self._hub.event(kind="settings", message="joint limits turned on: every controller holds the arms to them")
-        elif not guards.position_limits and held.position_limits:
-            self._hub.event(
-                kind="settings", message="joint limits turned off: no controller holds a joint to its travel"
-            )
         if guards.gain_slew_s != held.gain_slew_s:
             self._hub.event(
                 kind="settings", message=f"every controller's gains now ramp to a retune over {guards.gain_slew_s} s"
@@ -1581,14 +1601,17 @@ class Robot:
         """Fails the robot, once: the attached driver stops sending, and every page, and the episode being recorded,
         which goes on, are told why. A stop under way is left to end itself, failed where a lost interface cut it
         short, and a robot it brought down is left down, though a reader of its loop finds the fault after."""
+        # What `anvil` raises is a fault it has said; anything else is a bug here, said with its traceback.
+        self._fail_for(why=str(error), traceback=None if isinstance(error, anvil.Error) else error)
+
+    def _fail_for(self, why: str, traceback: Exception | None = None) -> None:
+        """`_fail`, for a fault said as `why`, logged with `traceback` where there is one."""
         if self.phase in {Phase.FAILED, Phase.STOPPING, Phase.DOWN}:
             return
         self._pause_drivers()
-        # What `anvil` raises is a fault it has said; anything else is a bug here, said with its traceback.
-        traceback = None if isinstance(error, anvil.Error) else error
-        logger.error("the robot failed while %s: %s", self.phase, error, exc_info=traceback)
-        self._recording.event(kind="fault", fields={"error": str(error)})
-        self._enter_failed(error=f"{error}; DELETE /robot (Deactivate), then POST /robot (Activate) again to recover")
+        logger.error("the robot failed while %s: %s", self.phase, why, exc_info=traceback)
+        self._recording.event(kind="fault", fields={"error": why})
+        self._enter_failed(error=f"{why}; DELETE /robot (Deactivate), then POST /robot (Activate) again to recover")
 
     def _enter_failed(self, error: str) -> None:
         """Enters `failed` for `error`, which every page is told and which stays until Deactivate."""
@@ -1782,7 +1805,7 @@ def _not_ready(report: anvil.hw.Report) -> str:
         return report.summary
     return (
         f"strict start blocked Activate: {', '.join(finding.subject for finding in held_up)} did not answer. Power and "
-        "wire them and Activate again, or turn strict start off (PATCH /preferences, Settings › Startup) to bring the "
+        "wire them and Activate again, or turn strict start off (PATCH /preferences, Settings › Safety) to bring the "
         "robot up without them"
     )
 
@@ -1806,19 +1829,19 @@ def _say_not_up(error: BaseException, elapsed_s: float) -> None:
 
 
 def _refuse_guard_changes(settings: Json, guards: Guards) -> None:
-    """Refuses settings that hold an arm to other guards than the preferences set, which they would overwrite: those
-    are changed with PATCH /preferences, for every controller at once."""
+    """Refuses settings that would let an arm past its travel, which every controller holds it to, or that ramp its
+    gains over another time than the preferences set, which is changed with PATCH /preferences, for every controller at
+    once."""
     arm_tunings = settings.get("tuning")
     for index, arm_tuning in enumerate(arm_tunings if isinstance(arm_tunings, list) else []):
         arm_guards = arm_tuning.get("guards") if isinstance(arm_tuning, dict) else None
         if not isinstance(arm_guards, dict):
             continue
         limits = arm_guards.get("limits")
-        position = limits.get("position", guards.position_limits) if isinstance(limits, dict) else None
-        if position is not None and position != guards.position_limits:
+        if isinstance(limits, dict) and limits.get("position", True) is not True:
             message = (
-                f"tuning[{index}].guards.limits.position is {json.dumps(position)}, but joint limits follow the "
-                f"position_limits preference, {json.dumps(guards.position_limits)}; change that with PATCH /preferences"
+                f"tuning[{index}].guards.limits.position is {json.dumps(limits['position'])}, but the web app holds "
+                f"every joint to the travel its arm's description states; leave it true"
             )
             raise ApiError(status_code=422, code="refused", message=message)
         slew_ns = round(guards.gain_slew_s * 1e9)
@@ -1841,7 +1864,7 @@ def _with_guards(settings: Json, guards: Guards) -> Json:
             continue
         limits = arm_guards.setdefault("limits", {})
         if isinstance(limits, dict):
-            limits["position"] = guards.position_limits
+            limits["position"] = True
         arm_guards["gain_slew_ns"] = round(guards.gain_slew_s * 1e9)
     return settings
 
@@ -1871,14 +1894,17 @@ def _compose(
     hw: anvil.hw.SimHw | anvil.hw.DamiaoHw, workcell: anvil.workcell.WorkcellConfig, preferences: config.Preferences
 ) -> tuple[anvil.control.Runtime, list[str], anvil.control.CollisionStop]:
     """The loop over `hw`, holding every controller that can drive the workcell's robot, each held short of a collision
-    by the one stop: the runtime, the controllers' names, and the stop."""
+    by the one stop, and its activations out of limp watched by the activation guard the preferences keep: the runtime,
+    the controllers' names, and the stop."""
     robot_config = workcell.robot
     held = held_controllers(robot_config=robot_config)
     collision_stop = anvil.control.CollisionStop(
         workcell=workcell, **_stop_margins(workcell=workcell, preferences=preferences)
     )
     controllers = [CONTROLLERS[name](robot=robot_config, collision_stop=collision_stop) for name in held]
-    return anvil.control.Runtime(hw=hw, controllers=controllers, rate_hz=RATE_HZ), held, collision_stop
+    runtime = anvil.control.Runtime(hw=hw, controllers=controllers, rate_hz=RATE_HZ)
+    runtime.guard_activation(guard=preferences.activation_guard.guard())
+    return runtime, held, collision_stop
 
 
 def _stop_margins(workcell: anvil.workcell.WorkcellConfig, preferences: config.Preferences) -> dict[str, Any]:

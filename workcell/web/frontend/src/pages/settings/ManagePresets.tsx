@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 export const NAME_MAX = 64
 
 /**
- * The presets profiles are made of, to rename and to delete: one controller's arm presets, its joint gains and speeds,
+ * The presets profiles are made of, to rename and to delete: one controller's arm presets, its joint gains,
  * and every gripper preset, a gripper's gains and grip assist. A preset is shared by the profiles that use it, so it
  * goes only once none does; its numbers change where a profile that uses it is saved.
  */
@@ -198,7 +198,7 @@ function PresetRow({
   )
 }
 
-/** Every joint's gains and speed an arm preset holds, a table per kind of arm and per arm tuned apart from its kind. */
+/** Every joint's gains an arm preset holds, a table per kind of arm and per arm tuned apart from its kind. */
 function ArmDetail({ preset }: { preset: ArmPreset }) {
   const apartOf = (kind: ArmPreset['arms'][number]) =>
     preset.arms.filter((arm) => arm.arm && arm.variant === kind.variant && arm.role === kind.role).map((arm) => arm.arm)
@@ -209,17 +209,12 @@ function ArmDetail({ preset }: { preset: ArmPreset }) {
           <caption className="pb-1 text-left font-sans text-[11px] font-semibold text-muted">
             {arm.role} {variantLabel(arm.variant)}
             {arm.arm ? ` · ${arm.arm} arm` : apartOf(arm).length > 0 && ` · every arm but ${apartOf(arm).join(', ')}`}
-            {arm.role !== 'leader' &&
-              arm.tcp_max_mps !== null &&
-              arm.tcp_max_mps !== undefined &&
-              ` · tool ≤ ${gainText(arm.tcp_max_mps)} m/s`}
           </caption>
           <thead>
             <tr className="text-muted">
               <th className="py-0.5 text-left font-normal">joint</th>
               <th className="py-0.5 text-right font-normal">kp</th>
               <th className="py-0.5 text-right font-normal">kd</th>
-              <th className="py-0.5 text-right font-normal">max °/s</th>
             </tr>
           </thead>
           <tbody>
@@ -228,9 +223,6 @@ function ArmDetail({ preset }: { preset: ArmPreset }) {
                 <td className="py-0.5">J{index + 1}</td>
                 <td className="py-0.5 text-right">{gainText(joint.kp)}</td>
                 <td className="py-0.5 text-right">{gainText(joint.kd)}</td>
-                <td className="py-0.5 text-right">
-                  {joint.max_dps === null || joint.max_dps === undefined ? '—' : gainText(joint.max_dps)}
-                </td>
               </tr>
             ))}
           </tbody>

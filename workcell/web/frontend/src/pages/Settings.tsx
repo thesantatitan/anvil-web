@@ -19,7 +19,6 @@ import {
   Move3d,
   PanelLeftClose,
   PanelLeftOpen,
-  Power,
   ShieldAlert,
   SlidersHorizontal,
   type LucideIcon,
@@ -55,7 +54,6 @@ import { Quest } from './settings/Quest'
 import { Collisions } from './settings/Collisions'
 import { Safety } from './settings/Safety'
 import { Software } from './settings/Software'
-import { Startup } from './settings/Startup'
 import { Tuning } from './settings/Tuning'
 import { View3d } from './settings/View3d'
 import { Setup } from './settings/Setup'
@@ -87,7 +85,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
     sections: [
       { id: 'setup', label: 'Robot & control', icon: Bot },
       { id: 'workcell', label: 'Configure workcell', icon: Move3d },
-      { id: 'tuning', label: 'Gains & speeds', icon: SlidersHorizontal },
+      { id: 'tuning', label: 'Gains', icon: SlidersHorizontal },
     ],
   },
   {
@@ -103,7 +101,6 @@ const GROUPS: { label: string; sections: Section[] }[] = [
     sections: [
       { id: 'safety', label: 'Safety', icon: ShieldAlert },
       { id: 'collisions', label: 'Collisions', icon: Boxes, experimental: 'collision_avoidance' },
-      { id: 'startup', label: 'Startup', icon: Power },
     ],
   },
   {
@@ -164,7 +161,8 @@ export default function Settings() {
   const asked = params.get('tab')
   // A part of Data asked for by name, as each was a section once, opens Data at it.
   const dataPart = DATA_PARTS.some((part) => part.id === asked) ? asked : null
-  const wanted = dataPart === null ? asked : 'data'
+  // Startup, a section once, is part of Safety.
+  const wanted = dataPart !== null ? 'data' : asked === 'startup' ? 'safety' : asked
   const section = shown(SECTIONS).some((candidate) => candidate.id === wanted) ? wanted! : FIRST
 
   const fold = (next: boolean) => {
@@ -271,11 +269,8 @@ export default function Settings() {
             <Float />
             <Tuning robot={robot} saved={saved.value} onSaved={saved.reload} />
           </Tabs.Content>
-          <Tabs.Content value="startup">
-            <Startup />
-          </Tabs.Content>
           <Tabs.Content value="safety">
-            <Safety robot={robot} />
+            <Safety robot={robot} saved={saved.value} />
           </Tabs.Content>
           <Tabs.Content value="collisions">
             <Collisions />

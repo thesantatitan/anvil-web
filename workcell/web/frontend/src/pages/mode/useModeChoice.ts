@@ -6,14 +6,18 @@ import {
   presets as fetchPresets,
   presetControl,
   FAMILY_ORDER,
-  externalGripperOf,
-  hasExternalGripper,
-  withGripper,
+  SHIPPED_END,
+  endChoiceOf,
+  endKindOf,
+  isUploaded,
+  urdfOf,
+  withEnds,
   savedWorkcell,
   type ArmWire,
   type CameraConfig,
   type Control,
   type Drives,
+  type EndChoice,
   type Mode,
   type Preset,
   type WorkcellWire,
@@ -32,6 +36,38 @@ export interface Start {
   robot: string | null
   control: Control | null
   policy?: boolean
+}
+
+/**
+ * What the followers end in: one choice for all of them, or, `perArm`, one each by the arm's name, an arm with none of
+ * its own yet taking the one for all.
+ */
+export interface Ends {
+  perArm: boolean
+  all: EndChoice
+  byArm: Record<string, EndChoice>
+}
+
+/** Whether two choices put the same end effector on an arm: the same kind, and for an uploaded one the same URDF. */
+export function sameEnd(a: EndChoice, b: EndChoice): boolean {
+  const urdf = (choice: EndChoice) => (choice.gripper === null ? null : urdfOf(choice.gripper))
+  return a.kind === b.kind && urdf(a) === urdf(b)
+}
+
+/** What `saved`'s followers end in: one choice where they all end alike, each its own where they differ. */
+export function endsOf(saved: WorkcellWire | null): Ends {
+  const followers = saved?.robot.arms.filter((arm) => arm.role === 'follower') ?? []
+  const all = followers[0] ? endChoiceOf(followers[0]) : SHIPPED_END
+  return {
+    perArm: followers.some((arm) => !sameEnd(endChoiceOf(arm), all)),
+    all,
+    byArm: Object.fromEntries(followers.map((arm) => [arm.name, endChoiceOf(arm)])),
+  }
+}
+
+/** What the arm named `arm` ends in under `ends`. */
+export function endOf(ends: Ends, arm: string): EndChoice {
+  return ends.perArm ? (ends.byArm[arm] ?? ends.all) : ends.all
 }
 
 /** Who drives, as `start` says it. */
@@ -88,8 +124,9 @@ export function useModeChoice({
   const [keptDagger, setKeptDagger] = useState(false)
   const dagger = drives === 'teleop' ? keptDagger : drives === 'both'
   const [sim, setSim] = useState(initialSim)
-  // Whether the followers end in the customer's own gripper rather than the one they ship with.
-  const [externalGripper, setExternalGripper] = useState(() => hasExternalGripper(saved))
+  // What each follower ends in once it is changed here; until then, what the saved workcell says, whenever that is read.
+  const [changedEnds, setEnds] = useState<Ends | null>(null)
+  const ends = changedEnds ?? endsOf(saved)
   // The scene chosen: `null` is the robot's stand's; `undefined` until read.
   const [currentScene, setCurrentScene] = useState<string | null | undefined>(undefined)
   const [scene, setScene] = useState<string | null>(null)
@@ -128,7 +165,8 @@ export function useModeChoice({
   // The scenes the sim offers the robot being chosen, not the one saved, which a fresh install has none of.
   const scenes = useSimScenes(preset?.wire.robot.stand)
   const placedArms = preset && armsOf ? armsOf(preset) : preset?.wire.robot.arms
-  const arms = placedArms && withGripper(placedArms, saved, externalGripper)
+  const arms = placedArms && withEnds(placedArms, saved, (arm) => endOf(ends, arm.name))
+  const followers = (placedArms ?? []).filter((arm) => arm.role === 'follower')
   const placed = preset && arms ? { ...preset.wire, robot: { ...preset.wire.robot, arms } } : null
   // The saved cameras stay: a mode is the arms and how they are driven, not what looks at them.
   const candidate = placed ? { ...keptOver(placed, saved), cameras: saved?.cameras ?? placed.cameras } : null
@@ -141,7 +179,7 @@ export function useModeChoice({
     current.robot === chosenRobot &&
     current.control === teleop &&
     current.policy === (drives !== 'teleop') &&
-    externalGripper === hasExternalGripper(saved) &&
+    JSON.stringify(followerGrippers(saved?.robot.arms ?? [])) === JSON.stringify(followerGrippers(arms ?? [])) &&
     (armsOf === undefined || JSON.stringify(saved?.robot.arms.map(busOf)) === JSON.stringify(arms?.map(busOf)))
   const result = key === null ? undefined : checks[key]
   const held = !sim && preset !== undefined && heldFor !== undefined && heldFor(preset)
@@ -180,12 +218,11 @@ export function useModeChoice({
       // Read again rather than taken from when the page loaded, so what was set up since is what is kept.
       const now = await savedWorkcell()
       const kept = (now?.cameras ?? placed.cameras) as CameraConfig[]
-      const links = await call(
-        client.GET('/api/v1/workcell/presets/{name}/camera-links', { params: { path: { name: preset.name } } })
-      )
+      const workcell = keptOver(placed, now)
+      const links = await call(client.POST('/api/v1/workcell/camera-links', { body: workcell.robot }))
       // In the sim, a robot with no camera yet gets every one it carries, so it shows what a real one would.
       const cameras = sim && kept.length === 0 ? simCameras(links) : camerasFor(kept, links)
-      await call(client.PUT('/api/v1/workcell', { body: { ...keptOver(placed, now), cameras } }))
+      await call(client.PUT('/api/v1/workcell', { body: { ...workcell, cameras } }))
       // A driver's options are its own: switching drivers starts the new one on its defaults.
       const patch =
         current?.control === control
@@ -205,6 +242,26 @@ export function useModeChoice({
     setDrives(drivesOf(start))
   }
 
+  /** Sets what the follower named `arm` ends in, or every follower while they all end alike. */
+  function setEnd(arm: string, end: EndChoice) {
+    setEnds(ends.perArm ? { ...ends, byArm: { ...ends.byArm, [arm]: end } } : { ...ends, all: end })
+  }
+
+  /** Lets each follower end in its own, starting each from what they all ended in; or brings them back to the first's. */
+  function setPerArm(perArm: boolean) {
+    const first = followers[0]
+    setEnds(
+      perArm
+        ? { ...ends, perArm, byArm: Object.fromEntries(followers.map((arm) => [arm.name, ends.all])) }
+        : { ...ends, perArm, all: first ? endOf(ends, first.name) : ends.all }
+    )
+  }
+
+  // An uploaded kind chosen for a follower before anything is uploaded for it: nothing to put on that arm yet.
+  const endMissing = followers.some((arm) => {
+    const end = endOf(ends, arm.name)
+    return isUploaded(end.kind) && end.gripper === null
+  })
   const checking = robotDown && !sim && !held && key !== null && result === undefined
   const failed = !sim && result !== undefined && 'report' in result && !result.report.ok
 
@@ -222,8 +279,12 @@ export function useModeChoice({
     dagger,
     sim,
     setSim,
-    externalGripper,
-    setExternalGripper,
+    followers,
+    arms,
+    ends,
+    setEnd,
+    setPerArm,
+    endMissing,
     scenes,
     scene,
     setScene,
@@ -256,7 +317,7 @@ export function camerasFor(cameras: CameraConfig[], links: string[]): CameraConf
 /**
  * `placed`, a preset with its arms placed, keeping what of `saved` still fits it, so a mode on the same robot changes
  * nothing about it: each arm of the same name, role and build keeps its description, but for its gripper where it is
- * made external or driven again; on arms of the same build on the same stand, each unit keeps its mount, the lift its
+ * another kind or an uploaded one; on arms of the same build on the same stand, each unit keeps its mount, the lift its
  * height, and the robot its URDF; the keep-out boxes stay, as the table did.
  */
 export function keptOver(placed: WorkcellWire, saved: WorkcellWire | null): WorkcellWire {
@@ -267,8 +328,9 @@ export function keptOver(placed: WorkcellWire, saved: WorkcellWire | null): Work
       (candidate) => candidate.name === arm.name && candidate.role === arm.role && build(candidate) === build(arm)
     )
     if (kept === undefined) return arm
-    const external = (one: ArmWire) => externalGripperOf(one) !== null
-    const gripper = external(kept) === external(arm) ? kept.description.gripper : arm.description.gripper
+    // An uploaded end effector is the one chosen, not the one saved, which may be an older upload.
+    const kind = endKindOf(arm)
+    const gripper = !isUploaded(kind) && endKindOf(kept) === kind ? kept.description.gripper : arm.description.gripper
     return { ...arm, description: { ...kept.description, gripper } }
   })
   const keepOut = saved.keep_out ?? placed.keep_out
@@ -286,7 +348,19 @@ export function keptOver(placed: WorkcellWire, saved: WorkcellWire | null): Work
 }
 
 /** What of an arm saving it changes, and checking it asks again for: its name, the bus it is declared on, whether
- * someone put it there, and whether it ends in an external gripper. */
+ * someone put it there, and the gripper it ends in. */
 function busOf(arm: ArmWire) {
-  return [arm.name, arm.bus, arm.bus_overridden ?? false, externalGripperOf(arm) !== null]
+  return [arm.name, arm.bus, arm.bus_overridden ?? false, gripperOf(arm)]
+}
+
+/** The gripper `arm` ends in as choosing a mode tells them apart: its kind, and a custom one whole, so uploading it
+ * again changed is a change. */
+function gripperOf(arm: ArmWire) {
+  const kind = endKindOf(arm)
+  return isUploaded(kind) ? JSON.stringify(arm.description.gripper) : kind
+}
+
+/** The gripper each follower among `arms` ends in, as `gripperOf` tells them apart. */
+function followerGrippers(arms: ArmWire[]) {
+  return arms.filter((arm) => arm.role === 'follower').map(gripperOf)
 }

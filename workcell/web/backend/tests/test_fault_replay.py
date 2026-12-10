@@ -10,10 +10,10 @@ from anvil_web.fault_replay import FaultReplays
 from anvil_web.models import Phase
 
 
-def _state(snapshot: SimpleNamespace, num_actuators: int) -> dict[str, object]:
+def _state(snapshot: SimpleNamespace, layout: SimpleNamespace) -> dict[str, object]:
     return {
-        "status_names": snapshot.status_names[:num_actuators],
-        "status_faults": snapshot.status_faults[:num_actuators],
+        "status_names": snapshot.status_names[: layout.num_actuators],
+        "status_faults": snapshot.status_faults[: layout.num_actuators],
     }
 
 

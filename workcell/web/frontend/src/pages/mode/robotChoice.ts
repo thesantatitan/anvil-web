@@ -5,8 +5,9 @@ export type RobotChange = { family: string } | { version: number } | { followers
 
 /**
  * The robot a change lands on, keeping as much of `current` as the presets allow. A family lands on the robot
- * `detected` on the buses where that is the family's, else the same version and arrangement, else the same
- * arrangement, else the family's first; a version or an arrangement keeps the other where a robot has both.
+ * `detected` on the buses where that is the family's, else its first of the same arrangement, else its first: a
+ * version is a family's own, an OpenYAM's the way its base plate lies, and says nothing of another family's. A version
+ * or an arrangement keeps the other where a robot has both.
  */
 export function pickRobot(
   robots: Mode[],
@@ -17,11 +18,7 @@ export function pickRobot(
   if ('family' in change) {
     if (detected?.family === change.family) return detected
     const family = robots.filter((robot) => robot.family === change.family)
-    return (
-      family.find((robot) => robot.version === current?.version && robot.followers === current.followers) ??
-      family.find((robot) => robot.followers === current?.followers) ??
-      family[0]
-    )
+    return family.find((robot) => robot.followers === current?.followers) ?? family[0]
   }
   const family = robots.filter((robot) => robot.family === current?.family)
   if ('version' in change) {

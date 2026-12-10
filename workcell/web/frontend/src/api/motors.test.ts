@@ -6,6 +6,7 @@ import type { StateData } from './stream'
 const joint = (name: string, actuator: number | null, arm: string | null, motor: string | null): UrdfJoint => ({
   name,
   actuator,
+  external: null,
   scale: 1,
   offset: 0,
   arm,
@@ -33,6 +34,15 @@ function state(status_names: string[], status_faults: boolean[]): StateData {
     active: 'joint',
     achieved_hz: 500,
     late_us: 0,
+    external_q: [],
+    external_measured: [],
+    external_reported_age_s: [],
+    external_q_commanded: [],
+    external_commanded_by: [],
+    external_commanded_age_s: [],
+    frames_sent: zeros,
+    frames_answered: zeros,
+    frames_refused: zeros,
   }
 }
 

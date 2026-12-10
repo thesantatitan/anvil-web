@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import anvil.control
+import anvil.workcell
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
 
@@ -35,7 +36,13 @@ TOPICS = {
     "for all but a gripper's motor), the actuators a guard or a joint limit clamped on the last tick (clamped) and on "
     "any tick since the active controller was activated (clamped_since_activation), the commanded positions, the "
     "active controller and how far its gains have ramped (gain_ramp, 0 to 1, null while no controller is active), "
-    "achieved_hz and late_us; t_ns is the hw stamp",
+    "achieved_hz and late_us, and each joint of an external gripper, in the order GET /workcell/urdf/joints numbers "
+    "them as external: where it stands (external_q, null where neither measured nor reported), whether the hw "
+    "interface measured that, as the sim does (external_measured), how long ago the customer's code last reported it "
+    "(external_reported_age_s), what it was last commanded to (external_q_commanded), by whom, code or the "
+    "controller's name (external_commanded_by), and how long ago (external_commanded_age_s), each null for one never "
+    "reported or commanded; and the frames the loop has sent each drive, had answered and had the kernel refuse since "
+    "the robot came up (frames_sent, frames_answered, frames_refused, all zeros in the sim); t_ns is the hw stamp",
     "robot": "the robot's status, as GET /robot gives it, who drives among it; t_ns is the hw stamp, null while the "
     "robot is down",
     "driver": "the attached driver's status, as GET /driver gives it in status; null while none is attached",
@@ -84,9 +91,16 @@ def topics() -> list[StreamTopic]:
     ]
 
 
-def state(snapshot: anvil.control.Snapshot, num_actuators: int) -> dict[str, Any]:
-    """The `state` topic's data: the robot's actuators of the loop's latest. A trace outlives the controller that ticked
-    it, so the last tick's clamps are only the active controller's."""
+def state(snapshot: anvil.control.Snapshot, layout: anvil.workcell.RobotLayout) -> dict[str, Any]:
+    """The `state` topic's data: the robot's actuators of the loop's latest, and its external joints. A trace outlives
+    the controller that ticked it, so the last tick's clamps are only the active controller's."""
+    num_actuators = layout.num_actuators
+    external = [snapshot.external[name] for name in layout.external_joints]
+    now_ns = time.monotonic_ns()
+
+    def age_s(ns: int | None) -> float | None:
+        return None if ns is None else (now_ns - ns) / 1e9
+
     trace = snapshot.trace if snapshot.active is not None else None
     grip_m: list[float | None] = [None] * num_actuators
     for arm in snapshot.arms:
@@ -111,6 +125,15 @@ def state(snapshot: anvil.control.Snapshot, num_actuators: int) -> dict[str, Any
         ),
         "achieved_hz": snapshot.achieved_hz,
         "late_us": snapshot.timing.late_us,
+        "external_q": [joint.q for joint in external],
+        "external_measured": [joint.q_measured is not None for joint in external],
+        "external_reported_age_s": [age_s(ns=joint.reported_ns) for joint in external],
+        "external_q_commanded": [joint.q_commanded for joint in external],
+        "external_commanded_by": [joint.commanded_by for joint in external],
+        "external_commanded_age_s": [age_s(ns=joint.commanded_ns) for joint in external],
+        "frames_sent": snapshot.link.sent[:num_actuators],
+        "frames_answered": snapshot.link.answered[:num_actuators],
+        "frames_refused": snapshot.link.refused[:num_actuators],
     }
 
 
@@ -182,10 +205,12 @@ class Hub:
         if self._thread is not None:
             self._thread.join()
 
-    def event(self, kind: str, message: str) -> None:
+    def event(self, kind: str, message: str, fields: dict[str, str] | None = None) -> None:
         """Pushes an event to every client that has events on, from whichever thread it happened on, keeps it, and logs
         it."""
-        event = Event(kind=kind, message=message, t_ns=time.monotonic_ns(), at=datetime.now(tz=UTC))
+        event = Event(
+            kind=kind, message=message, t_ns=anvil.control.monotonic_ns(), at=datetime.now(tz=UTC), fields=fields or {}
+        )
         text = _envelope(topic=EVENTS, t_ns=event.t_ns, data=event)
         with self._lock:
             self._recent.append(event)
@@ -233,7 +258,9 @@ class Hub:
                 text = message.get("text") or message.get("bytes") or ""
                 refusal = self._receive(client=client, text=text)
                 if refusal is not None:
-                    data = Event(kind="refused", message=refusal, t_ns=time.monotonic_ns(), at=datetime.now(tz=UTC))
+                    data = Event(
+                        kind="refused", message=refusal, t_ns=anvil.control.monotonic_ns(), at=datetime.now(tz=UTC)
+                    )
                     client.offer(text=_envelope(topic=EVENTS, t_ns=data.t_ns, data=data))
         finally:
             with self._lock:

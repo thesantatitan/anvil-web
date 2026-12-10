@@ -68,7 +68,7 @@ class GripTarget(RequestBody):
 
 class JointTarget(RequestBody):
     """`joint`'s command: a position per actuator of the robot, in actuator order, as `GET /robot`'s `q_rad`, an
-    optional velocity per actuator, each held to its joint's top speed, and one grip per arm in the workcell's arm
+    optional velocity per actuator, each held to its arm's speed limits, and one grip per arm in the workcell's arm
     order. Every arm the robot has is commanded, a leader arm's included. A gripper's actuator in `q_rad` and
     `qd_radps` is not read: its arm's grip says where it goes. With `relative_to_t_ns`, the `t_ns` of a `state` message
     from `WS /stream`, `q_rad` is a delta from the positions measured in that state; grips and velocities stay as they
