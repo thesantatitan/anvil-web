@@ -584,7 +584,9 @@ class Robot:
             if not self.homed:
                 message = "the robot is not homed; home it before handing the policy the arms"
                 raise ApiError(status_code=422, code="not_homed", message=message)
-            if self.driver is not None:
+            if isinstance(self.driver, quest.Quest):
+                self.driver.pause_for_policy(grip_session=self._quest_grip_session)
+            elif self.driver is not None:
                 self.driver.pause()
             if self.policy is None:
                 self.policy = Policy(runtime=self._running())
@@ -593,6 +595,52 @@ class Robot:
         finally:
             if not handed_on:
                 self._lock.release()
+
+    @contextmanager
+    def _quest_grip_session(self, driver: quest.Quest) -> Generator[quest.GripChange | None]:
+        """Quest holds its own lock here. Never wait on either robot lock: their holders can be pausing or
+        detaching the Quest. Keep them through the poll and the first command after a switch."""
+        if not self._lock.acquire(blocking=False):
+            yield None
+            return
+        try:
+            if not self._estop_lock.acquire(blocking=False):
+                yield None
+                return
+            try:
+                yield self._quest_grip_change if self.driver is driver else None
+            finally:
+                self._estop_lock.release()
+        finally:
+            self._lock.release()
+
+    def _quest_grip_change(self, by: Driving, snapshot: anvil.control.Snapshot) -> bool:
+        """Switches ownership on a native Quest clutch edge, under both robot locks and the Quest lock."""
+        policy = self.policy
+        if (
+            policy is None
+            or by == self.driving
+            or self.phase != Phase.UP
+            or not self.homed
+            or any(snapshot.status_faults)
+            or self._protection_refusal() is not None
+            or self._protection_owed is not None
+            or (self.collision_stop is not None and self.collision_stop.holding())
+        ):
+            return False
+        runtime = self._running()
+        if by == Driving.TELEOP:
+            policy.give_way()
+            if runtime.latest().active == "ee_pose":
+                # Activating the current controller is a no-op. Discard the old target before changing owners.
+                runtime.activate(controller=runtime.controller(kind=anvil.control.JointController))
+            runtime.activate(controller=runtime.controller(kind=quest.CONTROLLER))
+        else:
+            if policy.kind is quest.CONTROLLER:
+                runtime.activate(controller=runtime.controller(kind=anvil.control.JointController))
+            policy.drive()
+        self._set_driving(by=by)
+        return True
 
     def policy_state(self) -> PolicyState | None:
         """Who has the arms and what the policy has sent, `None` until the policy is first handed them since the robot

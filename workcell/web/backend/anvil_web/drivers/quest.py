@@ -12,6 +12,8 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Annotated, Any
 
 import anvil.apps
@@ -22,7 +24,7 @@ from pydantic import Field
 
 from anvil_web import config
 from anvil_web.headset import Headset
-from anvil_web.models import LAX, RequestBody, RobotStatus
+from anvil_web.models import LAX, Driving, RequestBody, RobotStatus
 from anvil_web.recorder import Recording
 
 NAME = "quest"
@@ -52,6 +54,9 @@ INPUT_TOPIC = "/quest/input"
 MODES = ("motion_frame", "position_scale", "velocity_ff", "rigid", "axis_locks")
 
 logger = logging.getLogger(__name__)
+
+type GripChange = Callable[[Driving, anvil.control.Snapshot], bool]
+type GripSession = Callable[[Quest], AbstractContextManager[GripChange | None]]
 
 # Which controllers may drive, for every attach until the backend stops; each starts enabled. Not a preference: one
 # kept disabled would start the next session with a controller that does nothing.
@@ -126,6 +131,9 @@ class Quest:
         self._lock = threading.Lock()
         self._detached = False
         self._paused = False
+        self._grip_session: GripSession | None = None
+        self._grip_takeover_active = False
+        self._grip_frame: int | None = None
         self._recentered = False
         self._last: anvil.apps.QuestAppOutput | None = None
         self._error: str | None = None
@@ -145,6 +153,17 @@ class Quest:
     def pause(self) -> None:
         with self._lock:
             self._paused = True
+            self._grip_session = None
+            self._grip_takeover_active = False
+
+    def pause_for_policy(self, grip_session: GripSession) -> None:
+        with self._lock:
+            self._paused = True
+            self._grip_takeover_active = False
+            # A grip held through manual handback must open before it can clutch again.
+            self._app.reset()
+            self._grip_frame = None if self._last is None else self._last.headset_us
+            self._grip_session = grip_session
 
     def resume(self) -> None:
         with self._lock:
@@ -155,6 +174,8 @@ class Quest:
         with self._lock:
             if not self._detached:
                 self._app.reset()
+                self._grip_session = None
+                self._grip_takeover_active = False
 
     def status(self) -> dict[str, Any] | None:
         """`None` once detached."""
@@ -239,7 +260,14 @@ class Quest:
         try:
             while not self._stopped.is_set():
                 with self._lock:
-                    self._poll(send=not self._paused)
+                    if self._grip_session is None:
+                        self._poll()
+                    else:
+                        # Don't consume a clutch-in while a route has the transition lock. Its first command
+                        # and IK reseed must go out together if the hand takes the arms.
+                        with self._grip_session(self) as change:
+                            if change is not None:
+                                self._poll(change=change)
                 deadline_s += self._period_s
                 now_s = time.perf_counter()
                 if now_s < deadline_s:
@@ -254,7 +282,7 @@ class Quest:
             logger.exception("the %s driver stopped", NAME)
             self._error = str(error)
 
-    def _poll(self, send: bool) -> None:
+    def _poll(self, change: GripChange | None = None) -> None:
         snapshot = self._runtime.latest()
         app_output = self._app.poll(q=snapshot.q, q_commanded=snapshot.q_commanded)
         self._last = app_output
@@ -268,8 +296,7 @@ class Quest:
             with contextlib.suppress(ValueError):
                 self._app.recenter(hand=anvil.apps.QuestHand.LEFT)
                 self._recentered = True
-        if send:
-            self._runtime.send_command(command=app_output.command)
+        self._send(output=app_output, snapshot=snapshot, change=change)
         if self._recording.recording != self._was_recording:
             self._was_recording = not self._was_recording
             with contextlib.suppress(ValueError):
@@ -291,8 +318,64 @@ class Quest:
             else:
                 logger.info("the operator pressed the headset's %s button", fired.action)
         self._say_changes(fired=app_output.fired)
-        if self._headset.take_reset():
+        if change is None and self._headset.take_reset():
             self._app.reset()
+
+    def _send(
+        self, output: anvil.apps.QuestAppOutput, snapshot: anvil.control.Snapshot, change: GripChange | None
+    ) -> None:
+        if change is not None:
+            if self._headset.take_reset():
+                self._app.reset()
+                # A reconnect has no release edge. Leave the arms with their current owner.
+                if self._grip_takeover_active:
+                    self._grip_takeover_active = False
+                    self._grip_session = None
+                return
+            self._grip_change(output=output, snapshot=snapshot, change=change)
+        if not self._paused:
+            self._runtime.send_command(command=output.command)
+
+    def _grip_change(
+        self, output: anvil.apps.QuestAppOutput, snapshot: anvil.control.Snapshot, change: GripChange
+    ) -> None:
+        if not output.connected or output.headset_us is None or output.headset_us == self._grip_frame:
+            return
+        self._grip_frame = output.headset_us
+        grips = {
+            anvil.apps.QuestHand.LEFT: (output.left_tracked, output.left_grip),
+            anvil.apps.QuestHand.RIGHT: (output.right_tracked, output.right_grip),
+        }
+        enabled_grips = {hand: value for hand, value in grips.items() if self._app.enabled(hand=hand)}
+        if self._paused:
+            # A native clutch-in uses this poll's measured q for its anchor and asks IK to reseed. Keep this
+            # exact command, including its reseed, rather than resetting the app and requiring a second squeeze.
+            threshold = self._app.config.engage_above
+            pressed = {
+                hand
+                for hand, (tracked, grip) in enabled_grips.items()
+                if tracked and grip is not None and grip > threshold
+            }
+            clutched = any(
+                hand in pressed and target.reseed_ik
+                for hand, target in zip(output.drivers, output.command.arms, strict=True)
+            )
+            if clutched:
+                if change(Driving.TELEOP, snapshot):
+                    self._paused = False
+                    self._grip_takeover_active = True
+                else:
+                    self._app.reset()
+        elif self._grip_takeover_active:
+            release = self._app.config.disengage_below
+            if all(tracked and grip is not None and grip < release for tracked, grip in enabled_grips.values()):
+                if change(Driving.POLICY, snapshot):
+                    # The native clutches already opened, so a new squeeze can engage without a reset.
+                    self._paused = True
+                else:
+                    # A safety refusal ends the automatic release path. The operator can still hand back manually.
+                    self._grip_session = None
+                self._grip_takeover_active = False
 
 
 def enabled() -> dict[anvil.apps.QuestHand, bool]:

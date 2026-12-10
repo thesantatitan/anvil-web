@@ -5,7 +5,9 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
+from unittest.mock import Mock
 
+import anvil.apps
 import pytest
 from conftest import HOMING_TIMEOUT_S, POLL_S, ROBOT, wait_for_phase
 from fastapi.testclient import TestClient
@@ -26,6 +28,8 @@ class Headset:
     def __init__(self, port: int) -> None:
         self._socket = socket.create_connection(address=("127.0.0.1", port))
         self._held = (0, 0)
+        self.grips = (0.0, 0.0)  # Right, left, in wire order.
+        self.tracked = (True, True)
         self._closed = threading.Event()
         self._thread = threading.Thread(target=self._stream, daemon=True)
         self._thread.start()
@@ -46,18 +50,32 @@ class Headset:
         while not self._closed.wait(timeout=1 / HEADSET_HZ):
             stamp_us += 1_000_000 // HEADSET_HZ
             right, left = self._held
-            self._socket.sendall(struct.pack("<q", stamp_us) + _block(buttons=right) + _block(buttons=left))
+            right_grip, left_grip = self.grips
+            right_tracked, left_tracked = self.tracked
+            self._socket.sendall(
+                struct.pack("<q", stamp_us)
+                + _block(buttons=right, grip=right_grip, tracked=right_tracked)
+                + _block(buttons=left, grip=left_grip, tracked=left_tracked)
+            )
 
 
-def _block(buttons: int) -> bytes:
-    """One controller's 52 bytes: its pose at the origin, triggers released, the buttons, tracked, protocol 1."""
-    return struct.pack("<7f4f I B3x", 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, buttons, 1)
+def _block(buttons: int, grip: float, tracked: bool) -> bytes:
+    """One controller's 52 bytes: its pose at the origin, triggers, buttons and tracking, protocol 1."""
+    return struct.pack("<7f4f I B3x", 0, 0, 0, 0, 0, 0, 1, 0, grip, 0, 0, buttons, tracked)
 
 
 @pytest.fixture
-def headset(client: TestClient) -> Iterator[Headset]:
+def headset(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Headset]:
     """The robot up and homed, the Quest driver attached with `bindings` patched over the shipped ones, and a headset on
     its socket."""
+    # The socket is real, but this stand-in has no USB device to provision.
+    device = Mock()
+    device.take_reset.return_value = False
+    device.status.return_value = []
+    device.batteries.return_value = None
+    device.about.return_value = None
+    device.ready.return_value = True
+    monkeypatch.setattr(anvil.apps, "QuestDevice", Mock(return_value=device))
     assert client.post(ROBOT).status_code == 200
     assert client.post(f"{ROBOT}/home").status_code == 202
     wait_for_phase(client=client, phase="up")
